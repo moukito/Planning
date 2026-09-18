@@ -25,6 +25,19 @@ def parse_user_datetime(value: str) -> dt.datetime:
     return (parsed if parsed.tzinfo else parsed.astimezone()).astimezone(dt.timezone.utc)
 
 
+async def course_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    repository = interaction.client.repository
+    courses = repository.list_courses(interaction.user.id)
+    return [
+        app_commands.Choice(name=course, value=course)
+        for course in courses
+        if current.lower() in course.lower()
+    ][:25]
+
+
 class PlanningCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -94,6 +107,24 @@ class PlanningCog(commands.Cog):
     async def delete(self, interaction: discord.Interaction, event_id: int) -> None:
         deleted = self.bot.repository.delete(interaction.user.id, event_id)
         message = f"Deleted event `#{event_id}`." if deleted else "That event does not exist."
+        await interaction.response.send_message(message, ephemeral=True)
+
+    @app_commands.command(
+        name="remove_course",
+        description="Remove all events belonging to one course.",
+    )
+    @app_commands.describe(course="Course code to remove, for example IAV or IAR")
+    @app_commands.autocomplete(course=course_autocomplete)
+    async def remove_course(
+        self, interaction: discord.Interaction, course: str
+    ) -> None:
+        removed = self.bot.repository.delete_course(
+            interaction.user.id, course.strip()
+        )
+        if removed:
+            message = f"Removed **{removed}** event(s) from course **{course}**."
+        else:
+            message = f"No events found for course **{course}**."
         await interaction.response.send_message(message, ephemeral=True)
 
     @app_commands.command(name="modify", description="Modify one of your events.")

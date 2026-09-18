@@ -159,6 +159,27 @@ class EventRepository:
             connection.commit()
             return cursor.rowcount == 1
 
+    def list_courses(self, owner_id: int) -> list[str]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT course FROM events
+                WHERE owner_id = ?
+                ORDER BY course
+                """,
+                (owner_id,),
+            )
+            return [row["course"] for row in rows]
+
+    def delete_course(self, owner_id: int, course: str) -> int:
+        with closing(self._connect()) as connection:
+            cursor = connection.execute(
+                "DELETE FROM events WHERE owner_id = ? AND course = ?",
+                (owner_id, course),
+            )
+            connection.commit()
+            return cursor.rowcount
+
     def update(self, owner_id: int, event_id: int, values: dict[str, str]) -> bool:
         assignments = ", ".join(f"{field} = ?" for field in values)
         with closing(self._connect()) as connection:

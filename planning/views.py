@@ -17,11 +17,13 @@ class CourseSelect(discord.ui.Select):
         self.repository = repository
         self.events_by_course = events_by_course
         super().__init__(
-            placeholder="Select a course to import",
+            placeholder="Select one or more courses to import",
             options=[
                 discord.SelectOption(label=course[:100], value=course)
                 for course in sorted(events_by_course)[:25]
             ],
+            min_values=1,
+            max_values=min(len(events_by_course), 25),
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -30,12 +32,20 @@ class CourseSelect(discord.ui.Select):
                 "This import belongs to another user.", ephemeral=True
             )
             return
-        course = self.values[0]
-        count = self.repository.add_many(
-            self.owner_id, self.events_by_course[course]
-        )
+        selected_courses = self.values
+        events = [
+            event
+            for course in selected_courses
+            for event in self.events_by_course[course]
+        ]
+        count = self.repository.add_many(self.owner_id, events)
+        course_summary = ", ".join(selected_courses)
         await interaction.response.edit_message(
-            content=f"Imported **{count}** event(s) for **{course}**.", view=None
+            content=(
+                f"Imported **{count}** event(s) for "
+                f"**{course_summary}**."
+            ),
+            view=None,
         )
 
 
