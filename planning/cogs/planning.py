@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import datetime as dt
+import logging
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from ..formatting import schedule_text
+from ..ics_importer import parse_ics
+from ..models import Event
+from ..views import CourseSelectionView
+
+
+def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
+    start = reference.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "day":
+        return start, start + dt.timedelta(days=1)
+    monday = start - dt.timedelta(days=start.weekday())
+    return monday, monday + dt.timedelta(days=7)
+
+
+def parse_user_datetime(value: str) -> dt.datetime:
+    parsed = dt.datetime.fromisoformat(value)
+    return (parsed if parsed.tzinfo else parsed.astimezone()).astimezone(dt.timezone.utc)
+
+
+class PlanningCog(commands.Cog):
+    def __init__(self, bot: commands.Bot) -> None:
+        self.bot = bot
+        self.logger = logging.getLogger("planning.commands")
+
+    @app_commands.command(name="today", description="DM your schedule for today.")
+    async def today(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(interaction, "day")
+
+    @app_commands.command(name="week", description="DM your schedule for this week.")
+    async def week(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(interaction, "week")
+
+    async def _send_schedule(self, interaction: discord.Interaction, period: str) -> None:
+        start, end = period_bounds(period, dt.datetime.now().astimezone())
+        events = self.bot.repository.list_between(
+            interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
+        )
+        await interaction.response.send_message(
+            "I sent your schedule by DM.", ephemeral=True
+        )
+        try:
+            await interaction.user.send(content=schedule_text(period, events)[:2000])
+        except discord.HTTPException:
+            await interaction.followup.send(
+                "I could not DM you. Please enable DMs from server members.",
+                ephemeral=True,
+            )
+
+    @app_commands.command(name="add", description="Add an event manually.")
+    @app_commands.describe(
+        title="Event title",
+        start="Start, e.g. 2026-09-18 09:00",
+        end="End, e.g. 2026-09-18 10:00",
+        course="Course name",
+        location="Room or meeting link",
+        description="Additional information",
+    )
+    async def add(
+        self,
+        interaction: discord.Interaction,
+        title: str,
+        start: str,
+        end: str,
+        course: str = "Personal",
+        location: str = "",
+        description: str = "",
+    ) -> None:
+        try:
+            event_id = self.bot.service.create_event(
+                interaction.user.id,
+                title,
+                parse_user_datetime(start),
+                parse_user_datetime(end),
+                course,
+                location,
+                description,
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Added event `#{event_id}`.", ephemeral=True
+        )
+
+    @app_commands.command(name="delete", description="Delete one of your events.")
+    async def delete(self, interaction: discord.Interaction, event_id: int) -> None:
+        deleted = self.bot.repository.delete(interaction.user.id, event_id)
+        message = f"Deleted event `#{event_id}`." if deleted else "That event does not exist."
+        await interaction.response.send_message(message, ephemeral=True)
+
+    @app_commands.command(name="modify", description="Modify one of your events.")
+    async def modify(
+        self,
+        interaction: discord.Interaction,
+        event_id: int,
+        title: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        location: str | None = None,
+        description: str | None = None,
+    ) -> None:
+        values: dict[str, str] = {}
+        if title is not None:
+            values["title"] = title
+        if location is not None:
+            values["location"] = location
+        if description is not None:
+            values["description"] = description
+        try:
+            if start is not None:
+                values["start_at"] = parse_user_datetime(start).isoformat()
+            if end is not None:
+                values["end_at"] = parse_user_datetime(end).isoformat()
+            if not values:
+                raise ValueError("Provide at least one field to modify.")
+            updated = self.bot.service.update_event(interaction.user.id, event_id, values)
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        message = f"Updated event `#{event_id}`." if updated else "That event does not exist."
+        await interaction.response.send_message(message, ephemeral=True)
+
+    @app_commands.command(name="import_ics", description="Import a course from an ICS file.")
+    async def import_ics(
+        self, interaction: discord.Interaction, calendar_file: discord.Attachment
+    ) -> None:
+        if not calendar_file.filename.lower().endswith((".ics", ".ical")):
+            await interaction.response.send_message(
+                "Please attach an `.ics` calendar file.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            events = parse_ics(await calendar_file.read(), interaction.user.id)
+        except (ValueError, KeyError, TypeError) as error:
+            self.logger.warning("Invalid ICS upload: %s", error)
+            await interaction.followup.send(
+                "I could not read that calendar file.", ephemeral=True
+            )
+            return
+        if not events:
+            await interaction.followup.send(
+                "The calendar contains no events.", ephemeral=True
+            )
+            return
+        await interaction.followup.send(
+            "Choose the course to import.",
+            view=CourseSelectionView(
+                interaction.user.id, self.bot.repository, events
+            ),
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(PlanningCog(bot))

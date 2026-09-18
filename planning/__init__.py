@@ -1,0 +1,1 @@
+"""Discord planning bot package."""
