@@ -9,7 +9,6 @@ from discord.ext import commands
 
 from ..formatting import schedule_text
 from ..ics_importer import parse_ics
-from ..models import Event
 from ..views import CourseSelectionView
 
 

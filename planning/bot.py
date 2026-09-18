@@ -46,7 +46,7 @@ class PlanningBot(commands.Bot):
             try:
                 user = self.get_user(event.owner_id) or await self.fetch_user(event.owner_id)
                 embed = discord.Embed(
-                    title=f"Reminder: {event.title}",
+                    title=f"Reminder: {event.course} - {event.subject}",
                     description=f"Your event starts in {self.settings.reminder_minutes} minutes.",
                     color=discord.Color.orange(),
                 )

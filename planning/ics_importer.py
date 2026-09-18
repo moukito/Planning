@@ -11,6 +11,18 @@ from .models import Event
 UTC = dt.timezone.utc
 
 
+def course_and_subject(summary: str) -> tuple[str, str]:
+    """Extract course and subject from the website's slash-separated summary."""
+    parts = [part.strip() for part in summary.split("/") if part.strip()]
+    if not parts:
+        return "unknown", "unknown"
+
+    course_parts = parts[0].split("-", 2)
+    course = course_parts[1] if len(course_parts) > 1 else parts[0]
+    subject = parts[-1] if len(parts) > 3 else "unknown"
+    return course or "unknown", subject or "unknown"
+
+
 def as_utc(value: object) -> dt.datetime:
     if isinstance(value, dt.datetime):
         result = value
@@ -29,13 +41,14 @@ def parse_ics(data: bytes, owner_id: int) -> DefaultDict[str, list[Event]]:
         end_value = component.get("dtend")
         end = as_utc(end_value.dt) if end_value else start + dt.timedelta(hours=1)
         title = str(component.get("summary", "Untitled event"))
-        course = title.split(" - ", 1)[0].strip() or "Imported calendar"
+        course, subject = course_and_subject(title)
         event = Event(
             id=None,
             owner_id=owner_id,
             uid=str(component.get("uid", f"import-{start.isoformat()}")),
             course=course,
-            title=title,
+            subject=subject,
+            title=subject,
             start_at=start,
             end_at=end,
             location=str(component.get("location", "")),

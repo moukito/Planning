@@ -31,6 +31,7 @@ class PlanningService:
                 owner_id=owner_id,
                 uid=f"manual-{uuid.uuid4()}",
                 course=course,
+                subject="unknown",
                 title=title,
                 start_at=start_at,
                 end_at=end_at,

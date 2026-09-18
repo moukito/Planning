@@ -30,6 +30,7 @@ class EventRepository:
                     owner_id INTEGER NOT NULL,
                     uid TEXT NOT NULL,
                     course TEXT NOT NULL,
+                    subject TEXT NOT NULL DEFAULT 'unknown',
                     title TEXT NOT NULL,
                     start_at TEXT NOT NULL,
                     end_at TEXT NOT NULL,
@@ -42,6 +43,13 @@ class EventRepository:
                     ON events(owner_id, start_at, reminder_sent_at);
                 """
             )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(events)")
+            }
+            if "subject" not in columns:
+                connection.execute(
+                    "ALTER TABLE events ADD COLUMN subject TEXT NOT NULL DEFAULT 'unknown'"
+                )
             connection.commit()
 
     @staticmethod
@@ -51,6 +59,7 @@ class EventRepository:
             owner_id=row["owner_id"],
             uid=row["uid"],
             course=row["course"],
+            subject=row["subject"],
             title=row["title"],
             start_at=dt.datetime.fromisoformat(row["start_at"]),
             end_at=dt.datetime.fromisoformat(row["end_at"]),
@@ -69,6 +78,7 @@ class EventRepository:
                 owner_id,
                 event.uid,
                 event.course,
+                event.subject,
                 event.title,
                 event.start_at.isoformat(),
                 event.end_at.isoformat(),
@@ -80,9 +90,17 @@ class EventRepository:
         with closing(self._connect()) as connection:
             connection.executemany(
                 """
-                INSERT OR IGNORE INTO events
-                (owner_id, uid, course, title, start_at, end_at, location, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO events
+                (owner_id, uid, course, subject, title, start_at, end_at, location, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner_id, uid, start_at) DO UPDATE SET
+                    course = excluded.course,
+                    subject = excluded.subject,
+                    title = excluded.title,
+                    end_at = excluded.end_at,
+                    location = excluded.location,
+                    description = excluded.description,
+                    reminder_sent_at = NULL
                 """,
                 rows,
             )
@@ -94,13 +112,14 @@ class EventRepository:
             cursor = connection.execute(
                 """
                 INSERT INTO events
-                (owner_id, uid, course, title, start_at, end_at, location, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (owner_id, uid, course, subject, title, start_at, end_at, location, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event.owner_id,
                     event.uid,
                     event.course,
+                    event.subject,
                     event.title,
                     event.start_at.isoformat(),
                     event.end_at.isoformat(),

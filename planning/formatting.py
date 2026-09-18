@@ -14,7 +14,7 @@ def local_time(value: dt.datetime) -> dt.datetime:
 def event_text(event: Event) -> str:
     location = f"\nLocation: {event.location}" if event.location else ""
     return (
-        f"`#{event.id}` **{event.title}** ({event.course})\n"
+        f"`#{event.id}` **{event.course} - {event.subject}**\n"
         f"{discord.utils.format_dt(local_time(event.start_at), 't')} - "
         f"{discord.utils.format_dt(local_time(event.end_at), 't')}{location}"
     )

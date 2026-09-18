@@ -10,6 +10,7 @@ class Event:
     owner_id: int
     uid: str
     course: str
+    subject: str
     title: str
     start_at: dt.datetime
     end_at: dt.datetime
