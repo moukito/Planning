@@ -39,7 +39,7 @@ class PlanningBot(commands.Bot):
 
     @tasks.loop(minutes=1)
     async def reminder_loop(self) -> None:
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         for event in self.repository.due_for_reminder(
             now, self.settings.reminder_minutes
         ):
