@@ -52,6 +52,14 @@ class PlanningCog(commands.Cog):
     async def today(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "day")
 
+    @app_commands.command(name="next_day", description="DM your schedule for tomorrow.")
+    async def next_day(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(
+            interaction,
+            "tomorrow",
+            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=1),
+        )
+
     @app_commands.command(name="week", description="DM your schedule for this week.")
     async def week(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "week")
@@ -161,8 +169,9 @@ class PlanningCog(commands.Cog):
         period: str,
         reference: dt.datetime | None = None,
     ) -> None:
+        is_day = period in {"day", "tomorrow"}
         start, end = period_bounds(
-            "day" if period == "day" else "week",
+            "day" if is_day else "week",
             reference or dt.datetime.now(self.bot.settings.timezone),
         )
         events = self.bot.repository.list_between(
@@ -173,7 +182,7 @@ class PlanningCog(commands.Cog):
         )
         try:
             image = await asyncio.to_thread(
-                render_schedule_image, "day" if period == "day" else "week",
+                render_schedule_image, "day" if is_day else "week",
                 start, end, events, self.bot.settings.timezone
             )
             filename = f"{period.replace(' ', '_')}_schedule.png"
