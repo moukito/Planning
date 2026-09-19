@@ -57,13 +57,6 @@ def _text_height(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont
     return bounds[3] - bounds[1]
 
 
-def _date_range_label(start: dt.datetime, end: dt.datetime, day_view: bool) -> str:
-    if day_view:
-        return start.strftime("%A, %d %B %Y")
-    last_day = (end - dt.timedelta(days=1)).date()
-    return f"{start.strftime('%d %B %Y')} - {last_day.strftime('%d %B %Y')}"
-
-
 def render_schedule_image(
     period: str,
     period_start: dt.datetime,
@@ -82,32 +75,23 @@ def render_schedule_image(
     last_hour = min(last_hour, 24)
 
     left = 92
-    top = 148
+    top = 80
     column_width = 360 if day_view else 220
     row_height = 72
     width = left + day_count * column_width + 32
     height = top + (last_hour - first_hour) * row_height + 40
     image = Image.new("RGB", (width, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
-    title_font = _font(30, bold=True)
     header_font = _font(18, bold=True)
     body_font = _font(15)
     small_font = _font(13)
-
-    draw.text((32, 26), f"{period.title()} schedule", fill=TEXT, font=title_font)
-    draw.text(
-        (32, 72),
-        _date_range_label(local_start, local_end, day_view),
-        fill=MUTED,
-        font=body_font,
-    )
 
     for day_index in range(day_count):
         x = left + day_index * column_width
         day = local_start.date() + dt.timedelta(days=day_index)
         label = day.strftime("%A\n%d %B %Y")
-        draw.rounded_rectangle((x + 4, 92, x + column_width - 4, top - 8), 8, fill=SURFACE)
-        draw.multiline_text((x + 14, 99), label, fill=TEXT, font=header_font, spacing=2)
+        draw.rounded_rectangle((x + 4, 24, x + column_width - 4, top - 8), 8, fill=SURFACE)
+        draw.multiline_text((x + 14, 31), label, fill=TEXT, font=header_font, spacing=2)
 
     for hour in range(first_hour, last_hour + 1):
         y = top + (hour - first_hour) * row_height
