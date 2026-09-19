@@ -61,7 +61,10 @@ class NewCourseView(discord.ui.View):
         self.on_complete = on_complete
         self.courses = sorted(grouped)
         self.page = 0
-        self.selected: set[str] = set()
+        existing_choices = synchronizer.repository.course_choices(owner_id, source_key)
+        self.selected: set[str] = {
+            course for course in self.courses if existing_choices.get(course, False)
+        }
         self._refresh()
 
     @property
