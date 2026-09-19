@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -16,7 +18,7 @@ class Settings:
     ics_sources: dict[str, str]
     command_guild_id: int | None = None
     reminder_minutes: int = 30
-    sync_interval_minutes: int = 60
+    sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -31,7 +33,10 @@ class Settings:
             ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
             command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
-            sync_interval_minutes=int(os.getenv("SYNC_INTERVAL_MINUTES", "60")),
+            sync_time=_parse_sync_time(
+                os.getenv("SYNC_TIME", "07:00"),
+                os.getenv("SYNC_TIMEZONE", "Europe/Paris"),
+            ),
         )
 
 
@@ -55,3 +60,14 @@ def _parse_optional_int(value: str | None) -> int | None:
         return int(value)
     except ValueError as error:
         raise ValueError("COMMAND_GUILD_ID must be a Discord server ID") from error
+
+
+def _parse_sync_time(value: str, timezone_name: str) -> dt.time:
+    try:
+        hour, minute = (int(part) for part in value.split(":", 1))
+        timezone = ZoneInfo(timezone_name)
+        return dt.time(hour=hour, minute=minute, tzinfo=timezone)
+    except (ValueError, TypeError, KeyError) as error:
+        raise ValueError(
+            "SYNC_TIME must be HH:MM and SYNC_TIMEZONE must be a valid IANA timezone"
+        ) from error

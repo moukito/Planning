@@ -43,9 +43,7 @@ class PlanningBot(commands.Bot):
         else:
             await self.tree.sync()
         self.reminder_loop.start()
-        self.synchronization_loop.change_interval(
-            minutes=self.settings.sync_interval_minutes
-        )
+        self.synchronization_loop.change_interval(time=self.settings.sync_time)
         self.synchronization_loop.start()
 
     async def on_ready(self) -> None:
@@ -83,7 +81,7 @@ class PlanningBot(commands.Bot):
     async def before_reminder_loop(self) -> None:
         await self.wait_until_ready()
 
-    @tasks.loop(minutes=60)
+    @tasks.loop(time=dt.time(hour=7, minute=0, tzinfo=dt.UTC))
     async def synchronization_loop(self) -> None:
         for owner_id in self.repository.synchronization_owners():
             user = self.get_user(owner_id) or await self.fetch_user(owner_id)
