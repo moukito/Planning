@@ -30,6 +30,14 @@ def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
     return parsed.astimezone(dt.timezone.utc)
 
 
+def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
+    try:
+        parsed = dt.date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError("Date must use the YYYY-MM-DD format.") from error
+    return dt.datetime.combine(parsed, dt.time.min, tzinfo=timezone)
+
+
 async def course_autocomplete(
     interaction: discord.Interaction,
     current: str,
@@ -48,9 +56,21 @@ class PlanningCog(commands.Cog):
         self.bot = bot
         self.logger = logging.getLogger("planning.commands")
 
-    @app_commands.command(name="day", description="DM your schedule for today.")
-    async def today(self, interaction: discord.Interaction) -> None:
-        await self._send_schedule(interaction, "day")
+    @app_commands.command(name="day", description="DM your schedule for a day.")
+    @app_commands.describe(date="Date to show, in YYYY-MM-DD format.")
+    async def today(
+        self, interaction: discord.Interaction, date: str | None = None
+    ) -> None:
+        try:
+            reference = (
+                parse_schedule_date(date, self.bot.settings.timezone)
+                if date is not None
+                else None
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await self._send_schedule(interaction, "day", reference=reference)
 
     @app_commands.command(name="next_day", description="DM your schedule for tomorrow.")
     async def next_day(self, interaction: discord.Interaction) -> None:
@@ -60,9 +80,21 @@ class PlanningCog(commands.Cog):
             reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=1),
         )
 
-    @app_commands.command(name="week", description="DM your schedule for this week.")
-    async def week(self, interaction: discord.Interaction) -> None:
-        await self._send_schedule(interaction, "week")
+    @app_commands.command(name="week", description="DM your schedule for a week.")
+    @app_commands.describe(date="Any date in the week to show, in YYYY-MM-DD format.")
+    async def week(
+        self, interaction: discord.Interaction, date: str | None = None
+    ) -> None:
+        try:
+            reference = (
+                parse_schedule_date(date, self.bot.settings.timezone)
+                if date is not None
+                else None
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await self._send_schedule(interaction, "week", reference=reference)
 
     @app_commands.command(name="sync", description="Synchronize configured ICS calendars.")
     async def sync(self, interaction: discord.Interaction) -> None:
