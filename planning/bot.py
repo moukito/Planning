@@ -34,9 +34,6 @@ class PlanningBot(commands.Bot):
     async def on_ready(self) -> None:
         self.logger.info("Logged in as %s", self.user)
 
-    async def on_message(self, message):
-        print(f'Message from {message.author}: {message.content}')
-
     @tasks.loop(minutes=1)
     async def reminder_loop(self) -> None:
         now = dt.datetime.now(dt.UTC)

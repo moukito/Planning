@@ -51,8 +51,27 @@ class PlanningCog(commands.Cog):
     async def week(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "week")
 
-    async def _send_schedule(self, interaction: discord.Interaction, period: str) -> None:
-        start, end = period_bounds(period, dt.datetime.now().astimezone())
+    @app_commands.command(
+        name="next_week",
+        description="DM your schedule for next week.",
+    )
+    async def next_week(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(
+            interaction,
+            "next week",
+            reference=dt.datetime.now().astimezone() + dt.timedelta(days=7),
+        )
+
+    async def _send_schedule(
+        self,
+        interaction: discord.Interaction,
+        period: str,
+        reference: dt.datetime | None = None,
+    ) -> None:
+        start, end = period_bounds(
+            "day" if period == "day" else "week",
+            reference or dt.datetime.now().astimezone(),
+        )
         events = self.bot.repository.list_between(
             interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
         )
