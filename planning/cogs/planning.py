@@ -11,6 +11,9 @@ from discord.ext import commands
 from ..image_renderer import render_schedule_image
 from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
+from ..sync_views import NewCourseView
+from ..formatting import event_text
+from ..synchronization import SyncChanges
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -51,6 +54,68 @@ class PlanningCog(commands.Cog):
     @app_commands.command(name="week", description="DM your schedule for this week.")
     async def week(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "week")
+
+    @app_commands.command(name="sync", description="Synchronize configured ICS calendars.")
+    async def sync(self, interaction: discord.Interaction) -> None:
+        if not self.bot.settings.ics_sources:
+            await interaction.response.send_message(
+                "No ICS sources are configured. Add ICS_SOURCES to .env.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        pending = []
+        for source_key, url in self.bot.settings.ics_sources.items():
+            try:
+                grouped, changes = await self.bot.synchronizer.synchronize(
+                    interaction.user.id, source_key, url
+                )
+            except Exception as error:
+                self.logger.exception("Could not synchronize %s", source_key)
+                await interaction.followup.send(
+                    f"Could not synchronize **{source_key}**: `{error}`",
+                    ephemeral=True,
+                )
+                continue
+            if changes is None:
+                pending.append((source_key, grouped))
+            else:
+                await self._notify_changes(interaction.user, changes)
+        if pending:
+            source_key, grouped = pending[0]
+            await interaction.followup.send(
+                f"New courses were found in **{source_key}**. Select the courses to track.",
+                view=NewCourseView(
+                    interaction.user.id,
+                    source_key,
+                    grouped,
+                    self.bot.synchronizer,
+                    lambda item: self._finish_sync(interaction.user, source_key, grouped),
+                ),
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send("ICS synchronization complete.", ephemeral=True)
+
+    async def _finish_sync(
+        self, user: discord.abc.User, source_key: str, grouped
+    ) -> None:
+        events = [event for course in grouped.values() for event in course]
+        added, changed, removed = self.bot.repository.synchronize_source(
+            user.id, source_key, events
+        )
+        await self._notify_changes(
+            user, SyncChanges(source_key, added, changed, removed)
+        )
+
+    async def _notify_changes(self, user: discord.abc.User, changes) -> None:
+        if not changes.added and not changes.changed and not changes.removed:
+            return
+        lines = [f"**Planning changes ({changes.source})**"]
+        lines += [f"Added: {event_text(event)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        await user.send("\n\n".join(lines)[:2000])
 
     @app_commands.command(
         name="next_week",

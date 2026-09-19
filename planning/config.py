@@ -13,7 +13,10 @@ class Settings:
 
     bot_token: str
     database_path: Path
+    ics_sources: dict[str, str]
+    command_guild_id: int | None = None
     reminder_minutes: int = 30
+    sync_interval_minutes: int = 60
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -25,5 +28,30 @@ class Settings:
         return cls(
             bot_token=token,
             database_path=Path(os.getenv("DATABASE_PATH", "planning.db")),
+            ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
+            command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
+            sync_interval_minutes=int(os.getenv("SYNC_INTERVAL_MINUTES", "60")),
         )
+
+
+def _parse_sources(value: str) -> dict[str, str]:
+    sources: dict[str, str] = {}
+    for item in value.split(","):
+        if not item.strip():
+            continue
+        try:
+            name, url = item.split("=", 1)
+        except ValueError as error:
+            raise ValueError("ICS_SOURCES must use name=url pairs separated by commas") from error
+        sources[name.strip()] = url.strip()
+    return sources
+
+
+def _parse_optional_int(value: str | None) -> int | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return int(value)
+    except ValueError as error:
+        raise ValueError("COMMAND_GUILD_ID must be a Discord server ID") from error

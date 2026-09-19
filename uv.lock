@@ -356,6 +356,7 @@ name = "planning"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "discord-py" },
     { name = "icalendar" },
     { name = "pillow" },
@@ -364,6 +365,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.0" },
     { name = "discord-py", specifier = ">=2.7.1" },
     { name = "icalendar", specifier = ">=6.3.1" },
     { name = "pillow", specifier = ">=12.3.0" },

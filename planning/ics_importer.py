@@ -42,7 +42,9 @@ def as_utc(value: object) -> dt.datetime:
     return (result if result.tzinfo else result.replace(tzinfo=UTC)).astimezone(UTC)
 
 
-def parse_ics(data: bytes, owner_id: int) -> DefaultDict[str, list[Event]]:
+def parse_ics(
+    data: bytes, owner_id: int, source_key: str = "manual"
+) -> DefaultDict[str, list[Event]]:
     calendar = Calendar.from_ical(data)
     events: DefaultDict[str, list[Event]] = defaultdict(list)
     for component in calendar.walk("VEVENT"):
@@ -56,6 +58,7 @@ def parse_ics(data: bytes, owner_id: int) -> DefaultDict[str, list[Event]]:
             id=None,
             owner_id=owner_id,
             uid=str(component.get("uid", f"import-{start.isoformat()}")),
+            source_key=source_key,
             course=course,
             subject=subject,
             title=subject,

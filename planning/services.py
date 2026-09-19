@@ -30,6 +30,7 @@ class PlanningService:
                 id=None,
                 owner_id=owner_id,
                 uid=f"manual-{uuid.uuid4()}",
+                source_key="manual",
                 course=course,
                 subject="unknown",
                 title=title,

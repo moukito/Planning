@@ -9,6 +9,7 @@ class Event:
     id: int | None
     owner_id: int
     uid: str
+    source_key: str
     course: str
     subject: str
     title: str
