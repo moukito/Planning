@@ -20,4 +20,7 @@
       </map>
     </option>
   </component>
+  <component name="TyConfiguration">
+    <option name="inspections" value="false" />
+  </component>
 </project>

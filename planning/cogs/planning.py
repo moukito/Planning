@@ -13,7 +13,6 @@ from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
 from ..sync_views import NewCourseView
 from ..formatting import event_text
-from ..synchronization import SyncChanges
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -24,9 +23,11 @@ def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.
     return monday, monday + dt.timedelta(days=7)
 
 
-def parse_user_datetime(value: str) -> dt.datetime:
+def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
     parsed = dt.datetime.fromisoformat(value)
-    return (parsed if parsed.tzinfo else parsed.astimezone()).astimezone(dt.timezone.utc)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone)
+    return parsed.astimezone(dt.timezone.utc)
 
 
 async def course_autocomplete(
@@ -64,10 +65,10 @@ class PlanningCog(commands.Cog):
             )
             return
         await interaction.response.defer(ephemeral=True)
-        pending = []
+        pending: list[str] = []
         for source_key, url in self.bot.settings.ics_sources.items():
             try:
-                grouped, changes = await self.bot.synchronizer.synchronize(
+                _grouped, changes = await self.bot.synchronizer.synchronize(
                     interaction.user.id, source_key, url
                 )
             except Exception as error:
@@ -78,34 +79,59 @@ class PlanningCog(commands.Cog):
                 )
                 continue
             if changes is None:
-                pending.append((source_key, grouped))
+                pending.append(source_key)
             else:
                 await self._notify_changes(interaction.user, changes)
         if pending:
-            source_key, grouped = pending[0]
-            await interaction.followup.send(
-                f"New courses were found in **{source_key}**. Select the courses to track.",
-                view=NewCourseView(
-                    interaction.user.id,
-                    source_key,
-                    grouped,
-                    self.bot.synchronizer,
-                    lambda item: self._finish_sync(interaction.user, source_key, grouped),
-                ),
-                ephemeral=True,
-            )
+            await self._continue_pending_sync(interaction, interaction.user, pending)
         else:
             await interaction.followup.send("ICS synchronization complete.", ephemeral=True)
 
-    async def _finish_sync(
-        self, user: discord.abc.User, source_key: str, grouped
+    async def _continue_pending_sync(
+        self,
+        interaction: discord.Interaction,
+        user: discord.abc.User,
+        pending: list[str],
+        index: int = 0,
     ) -> None:
-        events = [event for course in grouped.values() for event in course]
-        added, changed, removed = self.bot.repository.synchronize_source(
-            user.id, source_key, events
-        )
-        await self._notify_changes(
-            user, SyncChanges(source_key, added, changed, removed)
+        if index >= len(pending):
+            await interaction.followup.send(
+                "ICS synchronization complete.", ephemeral=True
+            )
+            return
+
+        source_key = pending[index]
+        url = self.bot.settings.ics_sources[source_key]
+        try:
+            grouped, changes = await self.bot.synchronizer.synchronize(
+                user.id, source_key, url
+            )
+        except Exception as error:
+            self.logger.exception("Could not synchronize %s", source_key)
+            await interaction.followup.send(
+                f"Could not synchronize **{source_key}**: `{error}`",
+                ephemeral=True,
+            )
+            await self._continue_pending_sync(interaction, user, pending, index + 1)
+            return
+
+        if changes is not None:
+            await self._notify_changes(user, changes)
+            await self._continue_pending_sync(interaction, user, pending, index + 1)
+            return
+
+        await interaction.followup.send(
+            f"New courses were found in **{source_key}**. Select the courses to track.",
+            view=NewCourseView(
+                user.id,
+                source_key,
+                grouped,
+                self.bot.synchronizer,
+                lambda item: self._continue_pending_sync(
+                    item, user, pending, index
+                ),
+            ),
+            ephemeral=True,
         )
 
     async def _notify_changes(self, user: discord.abc.User, changes) -> None:
@@ -183,8 +209,8 @@ class PlanningCog(commands.Cog):
             event_id = self.bot.service.create_event(
                 interaction.user.id,
                 title,
-                parse_user_datetime(start),
-                parse_user_datetime(end),
+                parse_user_datetime(start, self.bot.settings.timezone),
+                parse_user_datetime(end, self.bot.settings.timezone),
                 course,
                 location,
                 description,
@@ -240,9 +266,13 @@ class PlanningCog(commands.Cog):
             values["description"] = description
         try:
             if start is not None:
-                values["start_at"] = parse_user_datetime(start).isoformat()
+                values["start_at"] = parse_user_datetime(
+                    start, self.bot.settings.timezone
+                ).isoformat()
             if end is not None:
-                values["end_at"] = parse_user_datetime(end).isoformat()
+                values["end_at"] = parse_user_datetime(
+                    end, self.bot.settings.timezone
+                ).isoformat()
             if not values:
                 raise ValueError("Provide at least one field to modify.")
             updated = self.bot.service.update_event(interaction.user.id, event_id, values)
