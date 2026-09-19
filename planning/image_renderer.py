@@ -16,6 +16,29 @@ GRID = "#374151"
 TEXT = "#F9FAFB"
 MUTED = "#9CA3AF"
 EVENT_COLORS = ("#2563EB", "#7C3AED", "#059669", "#D97706", "#DB2777")
+FRENCH_WEEKDAYS = (
+    "Lundi",
+    "Mardi",
+    "Mercredi",
+    "Jeudi",
+    "Vendredi",
+    "Samedi",
+    "Dimanche",
+)
+FRENCH_MONTHS = (
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+)
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.ImageFont:
@@ -89,9 +112,25 @@ def render_schedule_image(
     for day_index in range(day_count):
         x = left + day_index * column_width
         day = local_start.date() + dt.timedelta(days=day_index)
-        label = day.strftime("%A\n%d %B %Y")
-        draw.rounded_rectangle((x + 4, 24, x + column_width - 4, top - 8), 8, fill=SURFACE)
-        draw.multiline_text((x + 14, 31), label, fill=TEXT, font=header_font, spacing=2)
+        card_right = x + column_width - 4
+        card_center = (x + 4 + card_right) / 2
+        draw.rounded_rectangle((x + 4, 24, card_right, top - 8), 8, fill=SURFACE)
+        _draw_centered(
+            draw,
+            FRENCH_WEEKDAYS[day.weekday()],
+            card_center,
+            31,
+            header_font,
+            TEXT,
+        )
+        _draw_centered(
+            draw,
+            f"{day.day:02d} {FRENCH_MONTHS[day.month - 1]} {day.year}",
+            card_center,
+            55,
+            header_font,
+            TEXT,
+        )
 
     for hour in range(first_hour, last_hour + 1):
         y = top + (hour - first_hour) * row_height
