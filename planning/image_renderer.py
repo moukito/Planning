@@ -68,8 +68,8 @@ def render_schedule_image(
     day_count = 1 if day_view else 7
     local_start = period_start.astimezone()
     local_end = period_end.astimezone()
-    first_hour = min(7, min((local_time(event.start_at).hour for event in events), default=7))
-    last_hour = max(21, max((math.ceil(local_time(event.end_at).hour +
+    first_hour = min(8, min((local_time(event.start_at).hour for event in events), default=7))
+    last_hour = max(18, max((math.ceil(local_time(event.end_at).hour +
                                          local_time(event.end_at).minute / 60)
                              for event in events), default=21))
     last_hour = min(last_hour, 24)
