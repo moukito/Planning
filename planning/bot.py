@@ -7,9 +7,11 @@ import discord
 from discord.ext import commands, tasks
 
 from .config import Settings
-from .formatting import local_time
+from .formatting import event_text, local_time
 from .repository import EventRepository
 from .services import PlanningService
+from .synchronization import CalendarSynchronizer, SyncChanges
+from .sync_views import NewCourseView
 
 
 class PlanningBot(commands.Bot):
@@ -19,27 +21,37 @@ class PlanningBot(commands.Bot):
         repository: EventRepository,
         service: PlanningService,
         logger: logging.Logger,
+        synchronizer: CalendarSynchronizer,
     ) -> None:
         super().__init__(command_prefix="!", intents=discord.Intents.default())
         self.settings = settings
         self.repository = repository
         self.service = service
         self.logger = logger
+        self.synchronizer = synchronizer
 
     async def setup_hook(self) -> None:
         await self.load_extension("planning.cogs.planning")
-        await self.tree.sync()
+        if self.settings.command_guild_id is not None:
+            guild = discord.Object(id=self.settings.command_guild_id)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+            self.logger.info(
+                "Registered application commands in test guild %s",
+                self.settings.command_guild_id,
+            )
+        else:
+            await self.tree.sync()
         self.reminder_loop.start()
+        self.synchronization_loop.change_interval(time=self.settings.sync_time)
+        self.synchronization_loop.start()
 
     async def on_ready(self) -> None:
         self.logger.info("Logged in as %s", self.user)
 
-    async def on_message(self, message):
-        print(f'Message from {message.author}: {message.content}')
-
     @tasks.loop(minutes=1)
     async def reminder_loop(self) -> None:
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         for event in self.repository.due_for_reminder(
             now, self.settings.reminder_minutes
         ):
@@ -67,4 +79,60 @@ class PlanningBot(commands.Bot):
 
     @reminder_loop.before_loop
     async def before_reminder_loop(self) -> None:
+        await self.wait_until_ready()
+
+    @tasks.loop(time=dt.time(hour=7, minute=0, tzinfo=dt.UTC))
+    async def synchronization_loop(self) -> None:
+        for owner_id in self.repository.synchronization_owners():
+            user = self.get_user(owner_id) or await self.fetch_user(owner_id)
+            for source_key, url in self.settings.ics_sources.items():
+                try:
+                    grouped, changes = await self.synchronizer.synchronize(
+                        owner_id, source_key, url
+                    )
+                    if changes.added or changes.changed or changes.removed:
+                        await self._send_sync_changes(user, changes)
+                    elif grouped:
+                        async def complete(
+                            _interaction: discord.Interaction,
+                            owner_id: int = owner_id,
+                            source_key: str = source_key,
+                            grouped: dict = grouped,
+                            user: discord.abc.User = user,
+                        ) -> None:
+                            events = [
+                                event
+                                for course_events in grouped.values()
+                                for event in course_events
+                            ]
+                            added, changed, removed = self.repository.synchronize_source(
+                                owner_id, source_key, events
+                            )
+                            await self._send_sync_changes(
+                                user, SyncChanges(source_key, added, changed, removed)
+                            )
+
+                        await user.send(
+                            f"New courses were found in **{source_key}**. "
+                            "Choose which ones to add.",
+                            view=NewCourseView(
+                                owner_id,
+                                source_key,
+                                grouped,
+                                self.synchronizer,
+                                complete,
+                            ),
+                        )
+                except Exception:
+                    self.logger.exception("Automatic synchronization failed for %s", source_key)
+
+    async def _send_sync_changes(self, user: discord.abc.User, changes) -> None:
+        lines = [f"**Planning changes ({changes.source})**"]
+        lines += [f"Added: {event_text(event)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        await user.send("\n\n".join(lines)[:2000])
+
+    @synchronization_loop.before_loop
+    async def before_synchronization_loop(self) -> None:
         await self.wait_until_ready()

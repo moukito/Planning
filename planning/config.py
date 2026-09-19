@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -13,7 +15,10 @@ class Settings:
 
     bot_token: str
     database_path: Path
+    ics_sources: dict[str, str]
+    command_guild_id: int | None = None
     reminder_minutes: int = 30
+    sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -25,5 +30,44 @@ class Settings:
         return cls(
             bot_token=token,
             database_path=Path(os.getenv("DATABASE_PATH", "planning.db")),
+            ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
+            command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
+            sync_time=_parse_sync_time(
+                os.getenv("SYNC_TIME", "07:00"),
+                os.getenv("SYNC_TIMEZONE", "Europe/Paris"),
+            ),
         )
+
+
+def _parse_sources(value: str) -> dict[str, str]:
+    sources: dict[str, str] = {}
+    for item in value.split(","):
+        if not item.strip():
+            continue
+        try:
+            name, url = item.split("=", 1)
+        except ValueError as error:
+            raise ValueError("ICS_SOURCES must use name=url pairs separated by commas") from error
+        sources[name.strip()] = url.strip()
+    return sources
+
+
+def _parse_optional_int(value: str | None) -> int | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return int(value)
+    except ValueError as error:
+        raise ValueError("COMMAND_GUILD_ID must be a Discord server ID") from error
+
+
+def _parse_sync_time(value: str, timezone_name: str) -> dt.time:
+    try:
+        hour, minute = (int(part) for part in value.split(":", 1))
+        timezone = ZoneInfo(timezone_name)
+        return dt.time(hour=hour, minute=minute, tzinfo=timezone)
+    except (ValueError, TypeError, KeyError) as error:
+        raise ValueError(
+            "SYNC_TIME must be HH:MM and SYNC_TIMEZONE must be a valid IANA timezone"
+        ) from error

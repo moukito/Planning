@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
@@ -7,9 +8,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..formatting import schedule_text
+from ..image_renderer import render_schedule_image
 from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
+from ..sync_views import NewCourseView
+from ..formatting import event_text
+from ..synchronization import SyncChanges
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -51,8 +55,89 @@ class PlanningCog(commands.Cog):
     async def week(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "week")
 
-    async def _send_schedule(self, interaction: discord.Interaction, period: str) -> None:
-        start, end = period_bounds(period, dt.datetime.now().astimezone())
+    @app_commands.command(name="sync", description="Synchronize configured ICS calendars.")
+    async def sync(self, interaction: discord.Interaction) -> None:
+        if not self.bot.settings.ics_sources:
+            await interaction.response.send_message(
+                "No ICS sources are configured. Add ICS_SOURCES to .env.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        pending = []
+        for source_key, url in self.bot.settings.ics_sources.items():
+            try:
+                grouped, changes = await self.bot.synchronizer.synchronize(
+                    interaction.user.id, source_key, url
+                )
+            except Exception as error:
+                self.logger.exception("Could not synchronize %s", source_key)
+                await interaction.followup.send(
+                    f"Could not synchronize **{source_key}**: `{error}`",
+                    ephemeral=True,
+                )
+                continue
+            if changes is None:
+                pending.append((source_key, grouped))
+            else:
+                await self._notify_changes(interaction.user, changes)
+        if pending:
+            source_key, grouped = pending[0]
+            await interaction.followup.send(
+                f"New courses were found in **{source_key}**. Select the courses to track.",
+                view=NewCourseView(
+                    interaction.user.id,
+                    source_key,
+                    grouped,
+                    self.bot.synchronizer,
+                    lambda item: self._finish_sync(interaction.user, source_key, grouped),
+                ),
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send("ICS synchronization complete.", ephemeral=True)
+
+    async def _finish_sync(
+        self, user: discord.abc.User, source_key: str, grouped
+    ) -> None:
+        events = [event for course in grouped.values() for event in course]
+        added, changed, removed = self.bot.repository.synchronize_source(
+            user.id, source_key, events
+        )
+        await self._notify_changes(
+            user, SyncChanges(source_key, added, changed, removed)
+        )
+
+    async def _notify_changes(self, user: discord.abc.User, changes) -> None:
+        if not changes.added and not changes.changed and not changes.removed:
+            return
+        lines = [f"**Planning changes ({changes.source})**"]
+        lines += [f"Added: {event_text(event)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        await user.send("\n\n".join(lines)[:2000])
+
+    @app_commands.command(
+        name="next_week",
+        description="DM your schedule for next week.",
+    )
+    async def next_week(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(
+            interaction,
+            "next week",
+            reference=dt.datetime.now().astimezone() + dt.timedelta(days=7),
+        )
+
+    async def _send_schedule(
+        self,
+        interaction: discord.Interaction,
+        period: str,
+        reference: dt.datetime | None = None,
+    ) -> None:
+        start, end = period_bounds(
+            "day" if period == "day" else "week",
+            reference or dt.datetime.now().astimezone(),
+        )
         events = self.bot.repository.list_between(
             interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
         )
@@ -60,7 +145,14 @@ class PlanningCog(commands.Cog):
             "I sent your schedule by DM.", ephemeral=True
         )
         try:
-            await interaction.user.send(content=schedule_text(period, events)[:2000])
+            image = await asyncio.to_thread(
+                render_schedule_image, "day" if period == "day" else "week",
+                start, end, events
+            )
+            filename = f"{period.replace(' ', '_')}_schedule.png"
+            await interaction.user.send(
+                file=discord.File(image, filename=filename),
+            )
         except discord.HTTPException:
             await interaction.followup.send(
                 "I could not DM you. Please enable DMs from server members.",
