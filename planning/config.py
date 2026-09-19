@@ -18,6 +18,7 @@ class Settings:
     ics_sources: dict[str, str]
     command_guild_id: int | None = None
     reminder_minutes: int = 30
+    timezone: ZoneInfo = ZoneInfo("Europe/Paris")
     sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
@@ -27,16 +28,15 @@ class Settings:
         if not token:
             raise RuntimeError("BOT_TOKEN is required in .env")
 
+        timezone = _parse_timezone(os.getenv("SYNC_TIMEZONE", "Europe/Paris"))
         return cls(
             bot_token=token,
             database_path=Path(os.getenv("DATABASE_PATH", "planning.db")),
             ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
             command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
-            sync_time=_parse_sync_time(
-                os.getenv("SYNC_TIME", "07:00"),
-                os.getenv("SYNC_TIMEZONE", "Europe/Paris"),
-            ),
+            timezone=timezone,
+            sync_time=_parse_sync_time(os.getenv("SYNC_TIME", "07:00"), timezone),
         )
 
 
@@ -62,12 +62,18 @@ def _parse_optional_int(value: str | None) -> int | None:
         raise ValueError("COMMAND_GUILD_ID must be a Discord server ID") from error
 
 
-def _parse_sync_time(value: str, timezone_name: str) -> dt.time:
+def _parse_timezone(value: str) -> ZoneInfo:
     try:
-        hour, minute = (int(part) for part in value.split(":", 1))
-        timezone = ZoneInfo(timezone_name)
-        return dt.time(hour=hour, minute=minute, tzinfo=timezone)
+        return ZoneInfo(value)
     except (ValueError, TypeError, KeyError) as error:
         raise ValueError(
-            "SYNC_TIME must be HH:MM and SYNC_TIMEZONE must be a valid IANA timezone"
+            "SYNC_TIMEZONE must be a valid IANA timezone"
         ) from error
+
+
+def _parse_sync_time(value: str, timezone: ZoneInfo) -> dt.time:
+    try:
+        hour, minute = (int(part) for part in value.split(":", 1))
+        return dt.time(hour=hour, minute=minute, tzinfo=timezone)
+    except (ValueError, TypeError) as error:
+        raise ValueError("SYNC_TIME must use HH:MM format") from error

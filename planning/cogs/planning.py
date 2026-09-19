@@ -112,9 +112,10 @@ class PlanningCog(commands.Cog):
         if not changes.added and not changes.changed and not changes.removed:
             return
         lines = [f"**Planning changes ({changes.source})**"]
-        lines += [f"Added: {event_text(event)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        timezone = self.bot.settings.timezone
+        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
         await user.send("\n\n".join(lines)[:2000])
 
     @app_commands.command(
@@ -125,7 +126,7 @@ class PlanningCog(commands.Cog):
         await self._send_schedule(
             interaction,
             "next week",
-            reference=dt.datetime.now().astimezone() + dt.timedelta(days=7),
+            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=7),
         )
 
     async def _send_schedule(
@@ -136,7 +137,7 @@ class PlanningCog(commands.Cog):
     ) -> None:
         start, end = period_bounds(
             "day" if period == "day" else "week",
-            reference or dt.datetime.now().astimezone(),
+            reference or dt.datetime.now(self.bot.settings.timezone),
         )
         events = self.bot.repository.list_between(
             interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
@@ -147,7 +148,7 @@ class PlanningCog(commands.Cog):
         try:
             image = await asyncio.to_thread(
                 render_schedule_image, "day" if period == "day" else "week",
-                start, end, events
+                start, end, events, self.bot.settings.timezone
             )
             filename = f"{period.replace(' ', '_')}_schedule.png"
             await interaction.user.send(

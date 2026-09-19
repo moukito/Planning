@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import math
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -85,15 +86,16 @@ def render_schedule_image(
     period_start: dt.datetime,
     period_end: dt.datetime,
     events: list[Event],
+    timezone: ZoneInfo,
 ) -> io.BytesIO:
     """Render a day or week schedule as a PNG ready for a Discord attachment."""
     day_view = period == "day"
     day_count = 1 if day_view else 7
-    local_start = period_start.astimezone()
-    local_end = period_end.astimezone()
-    first_hour = min(8, min((local_time(event.start_at).hour for event in events), default=7))
-    last_hour = max(18, max((math.ceil(local_time(event.end_at).hour +
-                                         local_time(event.end_at).minute / 60)
+    local_start = period_start.astimezone(timezone)
+    local_end = period_end.astimezone(timezone)
+    first_hour = min(8, min((local_time(event.start_at, timezone).hour for event in events), default=7))
+    last_hour = max(18, max((math.ceil(local_time(event.end_at, timezone).hour +
+                                         local_time(event.end_at, timezone).minute / 60)
                              for event in events), default=21))
     last_hour = min(last_hour, 24)
 
@@ -138,8 +140,8 @@ def render_schedule_image(
         draw.line((left, y, width - 16, y), fill=GRID, width=1)
 
     for index, event in enumerate(events):
-        start = local_time(event.start_at)
-        end = local_time(event.end_at)
+        start = local_time(event.start_at, timezone)
+        end = local_time(event.end_at, timezone)
         day_index = (start.date() - local_start.date()).days
         if not 0 <= day_index < day_count:
             continue
