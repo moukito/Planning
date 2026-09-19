@@ -98,7 +98,7 @@ def render_schedule_image(
     last_hour = min(last_hour, 24)
 
     left = 92
-    top = 80
+    top = 96
     column_width = 360 if day_view else 220
     row_height = 72
     width = left + day_count * column_width + 32
@@ -114,12 +114,12 @@ def render_schedule_image(
         day = local_start.date() + dt.timedelta(days=day_index)
         card_right = x + column_width - 4
         card_center = (x + 4 + card_right) / 2
-        draw.rounded_rectangle((x + 4, 24, card_right, top - 8), 8, fill=SURFACE)
+        draw.rounded_rectangle((x + 4, 16, card_right, top - 8), 8, fill=SURFACE)
         _draw_centered(
             draw,
             FRENCH_WEEKDAYS[day.weekday()],
             card_center,
-            31,
+            23,
             header_font,
             TEXT,
         )
@@ -127,7 +127,7 @@ def render_schedule_image(
             draw,
             f"{day.day:02d} {FRENCH_MONTHS[day.month - 1]} {day.year}",
             card_center,
-            55,
+            53,
             header_font,
             TEXT,
         )
