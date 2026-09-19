@@ -39,6 +39,24 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, w
     return text + suffix
 
 
+def _draw_centered(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    center_x: float,
+    y: float,
+    font: ImageFont.ImageFont,
+    fill: str,
+) -> None:
+    bounds = draw.textbbox((0, 0), text, font=font)
+    text_width = bounds[2] - bounds[0]
+    draw.text((center_x - text_width / 2, y), text, fill=fill, font=font)
+
+
+def _text_height(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> int:
+    bounds = draw.textbbox((0, 0), text, font=font)
+    return bounds[3] - bounds[1]
+
+
 def _date_range_label(start: dt.datetime, end: dt.datetime, day_view: bool) -> str:
     if day_view:
         return start.strftime("%A, %d %B %Y")
@@ -110,22 +128,23 @@ def render_schedule_image(
         y = max(top + 2, y)
         bottom = min(height - 8, max(y + 50, bottom))
         card_color = EVENT_COLORS[index % len(EVENT_COLORS)]
-        draw.rounded_rectangle((x, y, x + column_width - 16, bottom), 8, fill=card_color)
+        card_right = x + column_width - 16
+        card_center = (x + card_right) / 2
+        draw.rounded_rectangle((x, y, card_right, bottom), 8, fill=card_color)
         title = event.title or event.subject or event.course if event.course == "Personal" else event.course or event.title or event.subject
         title = _fit_text(draw, title, header_font, column_width - 38)
-        draw.text((x + 10, y + 8), title, fill=TEXT, font=header_font)
         times = f"{start:%H:%M} - {end:%H:%M}"
-        draw.text((x + 10, y + 34), times, fill=TEXT, font=body_font)
-        details = ""
-        if event.location:
-            details += f"{event.location}"
-        if bottom - y >= 78:
-            draw.text(
-                (x + 10, y + 56),
-                _fit_text(draw, details, small_font, column_width - 38),
-                fill=TEXT,
-                font=small_font,
-            )
+        details = _fit_text(draw, event.location, small_font, column_width - 38)
+        lines = [(title, header_font), (times, body_font)]
+        if event.location and bottom - y >= 78:
+            lines.append((details, small_font))
+        line_gap = 10
+        content_height = sum(_text_height(draw, text, font) for text, font in lines)
+        content_height += line_gap * (len(lines) - 1)
+        content_y = y + (bottom - y - content_height) / 2
+        for line_index, (text, font) in enumerate(lines):
+            _draw_centered(draw, text, card_center, content_y, font, TEXT)
+            content_y += _text_height(draw, text, font) + line_gap
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
