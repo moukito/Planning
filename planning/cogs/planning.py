@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
@@ -8,6 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from ..formatting import schedule_text
+from ..image_renderer import render_schedule_image
 from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
 
@@ -79,7 +81,15 @@ class PlanningCog(commands.Cog):
             "I sent your schedule by DM.", ephemeral=True
         )
         try:
-            await interaction.user.send(content=schedule_text(period, events)[:2000])
+            image = await asyncio.to_thread(
+                render_schedule_image, "day" if period == "day" else "week",
+                start, end, events
+            )
+            filename = f"{period.replace(' ', '_')}_schedule.png"
+            await interaction.user.send(
+                content=schedule_text(period, events)[:2000],
+                file=discord.File(image, filename=filename),
+            )
         except discord.HTTPException:
             await interaction.followup.send(
                 "I could not DM you. Please enable DMs from server members.",
