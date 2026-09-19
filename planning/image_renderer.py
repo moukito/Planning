@@ -111,14 +111,14 @@ def render_schedule_image(
         bottom = min(height - 8, max(y + 50, bottom))
         card_color = EVENT_COLORS[index % len(EVENT_COLORS)]
         draw.rounded_rectangle((x, y, x + column_width - 16, bottom), 8, fill=card_color)
-        title = event.title or event.subject or event.course
+        title = event.title or event.subject or event.course if event.course == "Personal" else event.course or event.title or event.subject
         title = _fit_text(draw, title, header_font, column_width - 38)
         draw.text((x + 10, y + 8), title, fill=TEXT, font=header_font)
         times = f"{start:%H:%M} - {end:%H:%M}"
         draw.text((x + 10, y + 34), times, fill=TEXT, font=body_font)
-        details = event.course
+        details = ""
         if event.location:
-            details += f" | {event.location}"
+            details += f"{event.location}"
         if bottom - y >= 78:
             draw.text(
                 (x + 10, y + 56),
