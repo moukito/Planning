@@ -24,17 +24,20 @@ def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.
 
 
 def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
-    parsed = dt.datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone)
-    return parsed.astimezone(dt.timezone.utc)
+    try:
+        parsed = dt.datetime.strptime(value, "%H:%M %d-%m-%Y")
+    except ValueError as error:
+        raise ValueError(
+            "Date and time must use the HH:MM DD-MM-YYYY format."
+        ) from error
+    return parsed.replace(tzinfo=timezone).astimezone(dt.timezone.utc)
 
 
 def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
     try:
-        parsed = dt.date.fromisoformat(value)
+        parsed = dt.datetime.strptime(value, "%d-%m-%Y").date()
     except ValueError as error:
-        raise ValueError("Date must use the YYYY-MM-DD format.") from error
+        raise ValueError("Date must use the DD-MM-YYYY format.") from error
     return dt.datetime.combine(parsed, dt.time.min, tzinfo=timezone)
 
 
@@ -57,7 +60,7 @@ class PlanningCog(commands.Cog):
         self.logger = logging.getLogger("planning.commands")
 
     @app_commands.command(name="day", description="DM your schedule for a day.")
-    @app_commands.describe(date="Date to show, in YYYY-MM-DD format.")
+    @app_commands.describe(date="Date to show, in DD-MM-YYYY format.")
     async def today(
         self, interaction: discord.Interaction, date: str | None = None
     ) -> None:
@@ -81,7 +84,7 @@ class PlanningCog(commands.Cog):
         )
 
     @app_commands.command(name="week", description="DM your schedule for a week.")
-    @app_commands.describe(date="Any date in the week to show, in YYYY-MM-DD format.")
+    @app_commands.describe(date="Any date in the week to show, in DD-MM-YYYY format.")
     async def week(
         self, interaction: discord.Interaction, date: str | None = None
     ) -> None:
@@ -230,8 +233,8 @@ class PlanningCog(commands.Cog):
     @app_commands.command(name="add", description="Add an event manually.")
     @app_commands.describe(
         title="Event title",
-        start="Start, e.g. 2026-09-18 09:00",
-        end="End, e.g. 2026-09-18 10:00",
+        start="Start, e.g. 09:00 18-09-2026",
+        end="End, e.g. 10:00 18-09-2026",
         course="Course name",
         location="Room or meeting link",
         description="Additional information",
@@ -288,6 +291,10 @@ class PlanningCog(commands.Cog):
         await interaction.response.send_message(message, ephemeral=True)
 
     @app_commands.command(name="modify", description="Modify one of your events.")
+    @app_commands.describe(
+        start="New start, e.g. 09:00 18-09-2026",
+        end="New end, e.g. 10:00 18-09-2026",
+    )
     async def modify(
         self,
         interaction: discord.Interaction,
