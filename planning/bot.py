@@ -90,7 +90,7 @@ class PlanningBot(commands.Bot):
                     grouped, changes = await self.synchronizer.synchronize(
                         owner_id, source_key, url
                     )
-                    if changes:
+                    if changes.added or changes.changed or changes.removed:
                         await self._send_sync_changes(user, changes)
                     elif grouped:
                         async def complete(_interaction: discord.Interaction) -> None:
