@@ -13,7 +13,6 @@ from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
 from ..sync_views import NewCourseView
 from ..formatting import event_text
-from ..synchronization import SyncChanges
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -24,9 +23,22 @@ def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.
     return monday, monday + dt.timedelta(days=7)
 
 
-def parse_user_datetime(value: str) -> dt.datetime:
-    parsed = dt.datetime.fromisoformat(value)
-    return (parsed if parsed.tzinfo else parsed.astimezone()).astimezone(dt.timezone.utc)
+def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
+    try:
+        parsed = dt.datetime.strptime(value, "%H:%M %d-%m-%Y")
+    except ValueError as error:
+        raise ValueError(
+            "Date and time must use the HH:MM DD-MM-YYYY format."
+        ) from error
+    return parsed.replace(tzinfo=timezone).astimezone(dt.timezone.utc)
+
+
+def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
+    try:
+        parsed = dt.datetime.strptime(value, "%d-%m-%Y").date()
+    except ValueError as error:
+        raise ValueError("Date must use the DD-MM-YYYY format.") from error
+    return dt.datetime.combine(parsed, dt.time.min, tzinfo=timezone)
 
 
 async def course_autocomplete(
@@ -47,13 +59,45 @@ class PlanningCog(commands.Cog):
         self.bot = bot
         self.logger = logging.getLogger("planning.commands")
 
-    @app_commands.command(name="today", description="DM your schedule for today.")
-    async def today(self, interaction: discord.Interaction) -> None:
-        await self._send_schedule(interaction, "day")
+    @app_commands.command(name="day", description="DM your schedule for a day.")
+    @app_commands.describe(date="Date to show, in DD-MM-YYYY format.")
+    async def today(
+        self, interaction: discord.Interaction, date: str | None = None
+    ) -> None:
+        try:
+            reference = (
+                parse_schedule_date(date, self.bot.settings.timezone)
+                if date is not None
+                else None
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await self._send_schedule(interaction, "day", reference=reference)
 
-    @app_commands.command(name="week", description="DM your schedule for this week.")
-    async def week(self, interaction: discord.Interaction) -> None:
-        await self._send_schedule(interaction, "week")
+    @app_commands.command(name="next_day", description="DM your schedule for tomorrow.")
+    async def next_day(self, interaction: discord.Interaction) -> None:
+        await self._send_schedule(
+            interaction,
+            "tomorrow",
+            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=1),
+        )
+
+    @app_commands.command(name="week", description="DM your schedule for a week.")
+    @app_commands.describe(date="Any date in the week to show, in DD-MM-YYYY format.")
+    async def week(
+        self, interaction: discord.Interaction, date: str | None = None
+    ) -> None:
+        try:
+            reference = (
+                parse_schedule_date(date, self.bot.settings.timezone)
+                if date is not None
+                else None
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await self._send_schedule(interaction, "week", reference=reference)
 
     @app_commands.command(name="sync", description="Synchronize configured ICS calendars.")
     async def sync(self, interaction: discord.Interaction) -> None:
@@ -64,10 +108,10 @@ class PlanningCog(commands.Cog):
             )
             return
         await interaction.response.defer(ephemeral=True)
-        pending = []
+        pending: list[str] = []
         for source_key, url in self.bot.settings.ics_sources.items():
             try:
-                grouped, changes = await self.bot.synchronizer.synchronize(
+                _grouped, changes = await self.bot.synchronizer.synchronize(
                     interaction.user.id, source_key, url
                 )
             except Exception as error:
@@ -78,43 +122,69 @@ class PlanningCog(commands.Cog):
                 )
                 continue
             if changes is None:
-                pending.append((source_key, grouped))
+                pending.append(source_key)
             else:
                 await self._notify_changes(interaction.user, changes)
         if pending:
-            source_key, grouped = pending[0]
-            await interaction.followup.send(
-                f"New courses were found in **{source_key}**. Select the courses to track.",
-                view=NewCourseView(
-                    interaction.user.id,
-                    source_key,
-                    grouped,
-                    self.bot.synchronizer,
-                    lambda item: self._finish_sync(interaction.user, source_key, grouped),
-                ),
-                ephemeral=True,
-            )
+            await self._continue_pending_sync(interaction, interaction.user, pending)
         else:
             await interaction.followup.send("ICS synchronization complete.", ephemeral=True)
 
-    async def _finish_sync(
-        self, user: discord.abc.User, source_key: str, grouped
+    async def _continue_pending_sync(
+        self,
+        interaction: discord.Interaction,
+        user: discord.abc.User,
+        pending: list[str],
+        index: int = 0,
     ) -> None:
-        events = [event for course in grouped.values() for event in course]
-        added, changed, removed = self.bot.repository.synchronize_source(
-            user.id, source_key, events
-        )
-        await self._notify_changes(
-            user, SyncChanges(source_key, added, changed, removed)
+        if index >= len(pending):
+            await interaction.followup.send(
+                "ICS synchronization complete.", ephemeral=True
+            )
+            return
+
+        source_key = pending[index]
+        url = self.bot.settings.ics_sources[source_key]
+        try:
+            grouped, changes = await self.bot.synchronizer.synchronize(
+                user.id, source_key, url
+            )
+        except Exception as error:
+            self.logger.exception("Could not synchronize %s", source_key)
+            await interaction.followup.send(
+                f"Could not synchronize **{source_key}**: `{error}`",
+                ephemeral=True,
+            )
+            await self._continue_pending_sync(interaction, user, pending, index + 1)
+            return
+
+        if changes is not None:
+            await self._notify_changes(user, changes)
+            await self._continue_pending_sync(interaction, user, pending, index + 1)
+            return
+
+        await interaction.followup.send(
+            f"New courses were found in **{source_key}**. Select the courses to track.",
+            view=NewCourseView(
+                user.id,
+                source_key,
+                grouped,
+                self.bot.synchronizer,
+                lambda item: self._continue_pending_sync(
+                    item, user, pending, index
+                ),
+            ),
+            ephemeral=True,
         )
 
     async def _notify_changes(self, user: discord.abc.User, changes) -> None:
         if not changes.added and not changes.changed and not changes.removed:
             return
         lines = [f"**Planning changes ({changes.source})**"]
-        lines += [f"Added: {event_text(event)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        timezone = self.bot.settings.timezone
+        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
         await user.send("\n\n".join(lines)[:2000])
 
     @app_commands.command(
@@ -125,7 +195,7 @@ class PlanningCog(commands.Cog):
         await self._send_schedule(
             interaction,
             "next week",
-            reference=dt.datetime.now().astimezone() + dt.timedelta(days=7),
+            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=7),
         )
 
     async def _send_schedule(
@@ -134,9 +204,10 @@ class PlanningCog(commands.Cog):
         period: str,
         reference: dt.datetime | None = None,
     ) -> None:
+        is_day = period in {"day", "tomorrow"}
         start, end = period_bounds(
-            "day" if period == "day" else "week",
-            reference or dt.datetime.now().astimezone(),
+            "day" if is_day else "week",
+            reference or dt.datetime.now(self.bot.settings.timezone),
         )
         events = self.bot.repository.list_between(
             interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
@@ -146,8 +217,8 @@ class PlanningCog(commands.Cog):
         )
         try:
             image = await asyncio.to_thread(
-                render_schedule_image, "day" if period == "day" else "week",
-                start, end, events
+                render_schedule_image, "day" if is_day else "week",
+                start, end, events, self.bot.settings.timezone
             )
             filename = f"{period.replace(' ', '_')}_schedule.png"
             await interaction.user.send(
@@ -162,8 +233,8 @@ class PlanningCog(commands.Cog):
     @app_commands.command(name="add", description="Add an event manually.")
     @app_commands.describe(
         title="Event title",
-        start="Start, e.g. 2026-09-18 09:00",
-        end="End, e.g. 2026-09-18 10:00",
+        start="Start, e.g. 09:00 18-09-2026",
+        end="End, e.g. 10:00 18-09-2026",
         course="Course name",
         location="Room or meeting link",
         description="Additional information",
@@ -182,8 +253,8 @@ class PlanningCog(commands.Cog):
             event_id = self.bot.service.create_event(
                 interaction.user.id,
                 title,
-                parse_user_datetime(start),
-                parse_user_datetime(end),
+                parse_user_datetime(start, self.bot.settings.timezone),
+                parse_user_datetime(end, self.bot.settings.timezone),
                 course,
                 location,
                 description,
@@ -220,6 +291,10 @@ class PlanningCog(commands.Cog):
         await interaction.response.send_message(message, ephemeral=True)
 
     @app_commands.command(name="modify", description="Modify one of your events.")
+    @app_commands.describe(
+        start="New start, e.g. 09:00 18-09-2026",
+        end="New end, e.g. 10:00 18-09-2026",
+    )
     async def modify(
         self,
         interaction: discord.Interaction,
@@ -239,9 +314,13 @@ class PlanningCog(commands.Cog):
             values["description"] = description
         try:
             if start is not None:
-                values["start_at"] = parse_user_datetime(start).isoformat()
+                values["start_at"] = parse_user_datetime(
+                    start, self.bot.settings.timezone
+                ).isoformat()
             if end is not None:
-                values["end_at"] = parse_user_datetime(end).isoformat()
+                values["end_at"] = parse_user_datetime(
+                    end, self.bot.settings.timezone
+                ).isoformat()
             if not values:
                 raise ValueError("Provide at least one field to modify.")
             updated = self.bot.service.update_event(interaction.user.id, event_id, values)

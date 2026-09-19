@@ -65,7 +65,9 @@ class PlanningBot(commands.Bot):
                 embed.add_field(name="Course", value=event.course, inline=True)
                 embed.add_field(
                     name="Starts",
-                    value=discord.utils.format_dt(local_time(event.start_at), "F"),
+                    value=discord.utils.format_dt(
+                        local_time(event.start_at, self.settings.timezone), "F"
+                    ),
                 )
                 if event.location:
                     embed.add_field(name="Location", value=event.location, inline=False)
@@ -128,9 +130,10 @@ class PlanningBot(commands.Bot):
 
     async def _send_sync_changes(self, user: discord.abc.User, changes) -> None:
         lines = [f"**Planning changes ({changes.source})**"]
-        lines += [f"Added: {event_text(event)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event)}" for event in changes.removed]
+        timezone = self.settings.timezone
+        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
+        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
+        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
         await user.send("\n\n".join(lines)[:2000])
 
     @synchronization_loop.before_loop

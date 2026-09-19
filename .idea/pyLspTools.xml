@@ -10,7 +10,17 @@
             </ToolEntry>
           </value>
         </entry>
+        <entry key="ty">
+          <value>
+            <ToolEntry>
+              <option name="enabled" value="true" />
+            </ToolEntry>
+          </value>
+        </entry>
       </map>
     </option>
+  </component>
+  <component name="TyConfiguration">
+    <option name="inspections" value="false" />
   </component>
 </project>
