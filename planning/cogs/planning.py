@@ -8,7 +8,6 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..formatting import schedule_text
 from ..image_renderer import render_schedule_image
 from ..ics_importer import parse_ics
 from ..views import CourseSelectionView
@@ -87,7 +86,6 @@ class PlanningCog(commands.Cog):
             )
             filename = f"{period.replace(' ', '_')}_schedule.png"
             await interaction.user.send(
-                content=schedule_text(period, events)[:2000],
                 file=discord.File(image, filename=filename),
             )
         except discord.HTTPException:
