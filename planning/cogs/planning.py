@@ -48,7 +48,7 @@ class PlanningCog(commands.Cog):
         self.bot = bot
         self.logger = logging.getLogger("planning.commands")
 
-    @app_commands.command(name="today", description="DM your schedule for today.")
+    @app_commands.command(name="day", description="DM your schedule for today.")
     async def today(self, interaction: discord.Interaction) -> None:
         await self._send_schedule(interaction, "day")
 
