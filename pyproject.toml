@@ -7,5 +7,6 @@ dependencies = [
     "discord-py>=2.7.1",
     "icalendar>=6.3.1",
     "pillow>=12.3.0",
+    "psycopg[binary]>=3.2.0",
     "python-dotenv>=1.2.3",
 ]

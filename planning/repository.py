@@ -1,33 +1,33 @@
 from __future__ import annotations
 
 import datetime as dt
-import sqlite3
 from contextlib import closing
-from pathlib import Path
 from typing import Iterable
+
+import psycopg
+from psycopg.rows import dict_row
 
 from .models import Event
 
 
 class EventRepository:
-    """SQLite persistence for user-owned planning events."""
+    """PostgreSQL persistence for user-owned planning events."""
 
-    def __init__(self, database_path: Path) -> None:
-        self.database_path = database_path
+    def __init__(self, database_url: str) -> None:
+        if not database_url:
+            raise RuntimeError("DATABASE_URL is required")
+        self.database_url = database_url
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self) -> psycopg.Connection:
+        return psycopg.connect(self.database_url, row_factory=dict_row)
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
-            connection.executescript(
-                """
+            schema = """
                 CREATE TABLE IF NOT EXISTS events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    owner_id INTEGER NOT NULL,
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    owner_id BIGINT NOT NULL,
                     uid TEXT NOT NULL,
                     source_key TEXT NOT NULL DEFAULT 'manual',
                     course TEXT NOT NULL,
@@ -41,8 +41,8 @@ class EventRepository:
                     UNIQUE(owner_id, uid, start_at)
                 );
                 CREATE TABLE IF NOT EXISTS event_sources (
-                    owner_id INTEGER NOT NULL,
-                    event_id INTEGER NOT NULL,
+                    owner_id BIGINT NOT NULL,
+                    event_id BIGINT NOT NULL,
                     source_key TEXT NOT NULL,
                     uid TEXT NOT NULL,
                     start_at TEXT NOT NULL,
@@ -51,35 +51,27 @@ class EventRepository:
                 );
                 CREATE INDEX IF NOT EXISTS events_due_idx
                     ON events(owner_id, start_at, reminder_sent_at);
-                """
-            )
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(events)")
-            }
-            if "subject" not in columns:
-                connection.execute(
-                    "ALTER TABLE events ADD COLUMN subject TEXT NOT NULL DEFAULT 'unknown'"
-                )
-            if "source_key" not in columns:
-                connection.execute(
-                    "ALTER TABLE events ADD COLUMN source_key TEXT NOT NULL DEFAULT 'manual'"
-                )
+            """
+            for statement in schema.split(";"):
+                if statement.strip():
+                    connection.execute(statement)
             connection.execute(
                 """
-                INSERT OR IGNORE INTO event_sources
+                INSERT INTO event_sources
                     (owner_id, event_id, source_key, uid, start_at)
                 SELECT owner_id, id, source_key, uid, start_at
                 FROM events
                 WHERE source_key != 'manual'
+                ON CONFLICT (owner_id, source_key, uid, start_at) DO NOTHING
                 """
             )
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS course_choices (
-                    owner_id INTEGER NOT NULL,
+                    owner_id BIGINT NOT NULL,
                     source_key TEXT NOT NULL,
                     course TEXT NOT NULL,
-                    enabled INTEGER NOT NULL,
+                    enabled BOOLEAN NOT NULL,
                     PRIMARY KEY(owner_id, source_key, course)
                 )
                 """
@@ -87,7 +79,7 @@ class EventRepository:
             connection.commit()
 
     @staticmethod
-    def _to_event(row: sqlite3.Row) -> Event:
+    def _to_event(row: dict) -> Event:
         return Event(
             id=row["id"],
             owner_id=row["owner_id"],
@@ -125,11 +117,12 @@ class EventRepository:
             for event in events
         ]
         with closing(self._connect()) as connection:
-            connection.executemany(
-                """
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
                 INSERT INTO events
                 (owner_id, uid, source_key, course, subject, title, start_at, end_at, location, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT(owner_id, uid, start_at) DO UPDATE SET
                     course = excluded.course,
                     subject = excluded.subject,
@@ -138,18 +131,19 @@ class EventRepository:
                     location = excluded.location,
                     description = excluded.description,
                     reminder_sent_at = NULL
-                """,
-                rows,
-            )
-            connection.executemany(
-                """
-                INSERT OR IGNORE INTO event_sources
+                    """,
+                    rows,
+                )
+                cursor.executemany(
+                    """
+                INSERT INTO event_sources
                     (owner_id, event_id, source_key, uid, start_at)
-                SELECT ?, id, ?, uid, start_at
+                SELECT %s, id, %s, uid, start_at
                 FROM events
-                WHERE owner_id = ? AND uid = ? AND start_at = ?
-                """,
-                [
+                WHERE owner_id = %s AND uid = %s AND start_at = %s
+                ON CONFLICT (owner_id, source_key, uid, start_at) DO NOTHING
+                    """,
+                    [
                     (
                         owner_id,
                         event.source_key,
@@ -159,10 +153,10 @@ class EventRepository:
                     )
                     for event in events
                     if event.source_key != "manual"
-                ],
-            )
+                    ],
+                )
             connection.commit()
-            return connection.total_changes
+            return len(events)
 
     def add(self, event: Event) -> int:
         with closing(self._connect()) as connection:
@@ -170,7 +164,8 @@ class EventRepository:
                 """
                 INSERT INTO events
                 (owner_id, uid, source_key, course, subject, title, start_at, end_at, location, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
                 """,
                 (
                     event.owner_id,
@@ -186,14 +181,15 @@ class EventRepository:
                 ),
             )
             connection.commit()
-            return int(cursor.lastrowid or 0)
+            row = cursor.fetchone()
+            return int(row["id"]) if row else 0
 
     def list_between(self, owner_id: int, start: dt.datetime, end: dt.datetime) -> list[Event]:
         with closing(self._connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM events
-                WHERE owner_id = ? AND start_at >= ? AND start_at < ?
+                WHERE owner_id = %s AND start_at >= %s AND start_at < %s
                 ORDER BY start_at
                 """,
                 (owner_id, start.isoformat(), end.isoformat()),
@@ -203,7 +199,7 @@ class EventRepository:
     def get(self, owner_id: int, event_id: int) -> Event | None:
         with closing(self._connect()) as connection:
             row = connection.execute(
-                "SELECT * FROM events WHERE owner_id = ? AND id = ?",
+                "SELECT * FROM events WHERE owner_id = %s AND id = %s",
                 (owner_id, event_id),
             ).fetchone()
             return self._to_event(row) if row else None
@@ -211,7 +207,7 @@ class EventRepository:
     def delete(self, owner_id: int, event_id: int) -> bool:
         with closing(self._connect()) as connection:
             cursor = connection.execute(
-                "DELETE FROM events WHERE owner_id = ? AND id = ?",
+                "DELETE FROM events WHERE owner_id = %s AND id = %s",
                 (owner_id, event_id),
             )
             connection.commit()
@@ -222,7 +218,7 @@ class EventRepository:
             rows = connection.execute(
                 """
                 SELECT DISTINCT course FROM events
-                WHERE owner_id = ?
+                WHERE owner_id = %s
                 ORDER BY course
                 """,
                 (owner_id,),
@@ -232,11 +228,11 @@ class EventRepository:
     def delete_course(self, owner_id: int, course: str) -> int:
         with closing(self._connect()) as connection:
             cursor = connection.execute(
-                "DELETE FROM events WHERE owner_id = ? AND course = ?",
+                "DELETE FROM events WHERE owner_id = %s AND course = %s",
                 (owner_id, course),
             )
             connection.execute(
-                "UPDATE course_choices SET enabled = 0 WHERE owner_id = ? AND course = ?",
+                "UPDATE course_choices SET enabled = FALSE WHERE owner_id = %s AND course = %s",
                 (owner_id, course),
             )
             connection.commit()
@@ -245,7 +241,7 @@ class EventRepository:
     def course_choices(self, owner_id: int, source_key: str) -> dict[str, bool]:
         with closing(self._connect()) as connection:
             rows = connection.execute(
-                "SELECT course, enabled FROM course_choices WHERE owner_id = ? AND source_key = ?",
+                "SELECT course, enabled FROM course_choices WHERE owner_id = %s AND source_key = %s",
                 (owner_id, source_key),
             )
             return {row["course"]: bool(row["enabled"]) for row in rows}
@@ -253,7 +249,7 @@ class EventRepository:
     def synchronization_owners(self) -> list[int]:
         with closing(self._connect()) as connection:
             rows = connection.execute(
-                "SELECT DISTINCT owner_id FROM course_choices WHERE enabled = 1"
+                "SELECT DISTINCT owner_id FROM course_choices WHERE enabled = TRUE"
             )
             return [row["owner_id"] for row in rows]
 
@@ -264,11 +260,11 @@ class EventRepository:
             connection.execute(
                 """
                 INSERT INTO course_choices(owner_id, source_key, course, enabled)
-                VALUES (?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s)
                 ON CONFLICT(owner_id, source_key, course)
                 DO UPDATE SET enabled = excluded.enabled
                 """,
-                (owner_id, source_key, course, int(enabled)),
+                (owner_id, source_key, course, enabled),
             )
             connection.commit()
 
@@ -282,7 +278,7 @@ class EventRepository:
         incoming = [event for event in events if event.course in selected]
         with closing(self._connect()) as connection:
             existing_rows = connection.execute(
-                "SELECT * FROM events WHERE owner_id = ? AND source_key != 'manual'",
+                "SELECT * FROM events WHERE owner_id = %s AND source_key != 'manual'",
                 (owner_id,),
             )
             existing = {
@@ -295,7 +291,7 @@ class EventRepository:
             source_rows = connection.execute(
                 """
                 SELECT event_id, uid, start_at FROM event_sources
-                WHERE owner_id = ? AND source_key = ?
+                WHERE owner_id = %s AND source_key = %s
                 """,
                 (owner_id, source_key),
             )
@@ -332,7 +328,7 @@ class EventRepository:
                     """
                     INSERT INTO events
                     (owner_id, uid, source_key, course, subject, title, start_at, end_at, location, description)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT(owner_id, uid, start_at) DO UPDATE SET
                         course = excluded.course,
                         subject = excluded.subject, title = excluded.title,
@@ -345,15 +341,17 @@ class EventRepository:
                         event.location, event.description,
                     ),
                 )
-            connection.executemany(
-                """
-                INSERT OR IGNORE INTO event_sources
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                INSERT INTO event_sources
                     (owner_id, event_id, source_key, uid, start_at)
-                SELECT ?, id, ?, uid, start_at
+                SELECT %s, id, %s, uid, start_at
                 FROM events
-                WHERE owner_id = ? AND uid = ? AND start_at = ?
-                """,
-                [
+                WHERE owner_id = %s AND uid = %s AND start_at = %s
+                ON CONFLICT (owner_id, source_key, uid, start_at) DO NOTHING
+                    """,
+                    [
                     (
                         owner_id,
                         source_key,
@@ -362,22 +360,22 @@ class EventRepository:
                         event.start_at.isoformat(),
                     )
                     for event in incoming
-                ],
-            )
-            connection.executemany(
-                """
+                    ],
+                )
+                cursor.executemany(
+                    """
                 DELETE FROM event_sources
-                WHERE owner_id = ? AND source_key = ? AND uid = ? AND start_at = ?
-                """,
-                [
+                WHERE owner_id = %s AND source_key = %s AND uid = %s AND start_at = %s
+                    """,
+                    [
                     (owner_id, source_key, event.uid, event.start_at.isoformat())
                     for event in removed
-                ],
-            )
+                    ],
+                )
             still_referenced = {
                 row["event_id"]
                 for row in connection.execute(
-                    "SELECT event_id FROM event_sources WHERE owner_id = ?",
+                    "SELECT event_id FROM event_sources WHERE owner_id = %s",
                     (owner_id,),
                 )
             }
@@ -385,7 +383,7 @@ class EventRepository:
             connection.execute(
                 """
                 DELETE FROM events
-                WHERE owner_id = ? AND source_key != 'manual'
+                WHERE owner_id = %s AND source_key != 'manual'
                   AND id NOT IN (SELECT event_id FROM event_sources)
                 """,
                 (owner_id,),
@@ -394,11 +392,11 @@ class EventRepository:
             return added, changed, removed
 
     def update(self, owner_id: int, event_id: int, values: dict[str, str]) -> bool:
-        assignments = ", ".join(f"{field} = ?" for field in values)
+        assignments = ", ".join(f"{field} = %s" for field in values)
         with closing(self._connect()) as connection:
             cursor = connection.execute(
                 f"UPDATE events SET {assignments}, reminder_sent_at = NULL "
-                "WHERE owner_id = ? AND id = ?",
+                "WHERE owner_id = %s AND id = %s",
                 [*values.values(), owner_id, event_id],
             )
             connection.commit()
@@ -414,7 +412,7 @@ class EventRepository:
                 """
                 SELECT * FROM events
                 WHERE reminder_sent_at IS NULL
-                  AND start_at >= ? AND start_at < ?
+                  AND start_at >= %s AND start_at < %s
                 """,
                 (lower.isoformat(), upper.isoformat()),
             )
@@ -423,7 +421,7 @@ class EventRepository:
     def mark_reminder_sent(self, event_id: int, sent_at: dt.datetime) -> None:
         with closing(self._connect()) as connection:
             connection.execute(
-                "UPDATE events SET reminder_sent_at = ? WHERE id = ?",
+                "UPDATE events SET reminder_sent_at = %s WHERE id = %s",
                 (sent_at.isoformat(), event_id),
             )
             connection.commit()
