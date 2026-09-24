@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import datetime as dt
 from dataclasses import dataclass
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -14,7 +13,7 @@ class Settings:
     """Application settings loaded from environment variables."""
 
     bot_token: str
-    database_path: Path
+    database_url: str
     ics_sources: dict[str, str]
     command_guild_id: int | None = None
     reminder_minutes: int = 30
@@ -31,7 +30,7 @@ class Settings:
         timezone = _parse_timezone(os.getenv("SYNC_TIMEZONE", "Europe/Paris"))
         return cls(
             bot_token=token,
-            database_path=Path(os.getenv("DATABASE_PATH", "planning.db")),
+            database_url=os.getenv("DATABASE_URL", ""),
             ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
             command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),

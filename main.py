@@ -8,7 +8,7 @@ from planning.synchronization import CalendarSynchronizer
 
 def create_bot() -> PlanningBot:
     settings = Settings.from_environment()
-    repository = EventRepository(settings.database_path)
+    repository = EventRepository(settings.database_url)
     service = PlanningService(repository)
     return PlanningBot(
         settings,
