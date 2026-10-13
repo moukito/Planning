@@ -6,13 +6,14 @@ import logging
 
 import discord
 from discord import app_commands
+from discord.app_commands import Choice
 from discord.ext import commands
 
-from ..image_renderer import render_schedule_image
-from ..ics_importer import parse_ics
-from ..views import CourseSelectionView
-from ..sync_views import NewCourseView
 from ..formatting import event_text
+from ..ics_importer import parse_ics
+from ..image_renderer import render_schedule_image
+from ..sync_views import NewCourseView
+from ..views import CourseSelectionView
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -30,7 +31,7 @@ def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
         raise ValueError(
             "Date and time must use the HH:MM DD-MM-YYYY format."
         ) from error
-    return parsed.replace(tzinfo=timezone).astimezone(dt.timezone.utc)
+    return parsed.replace(tzinfo=timezone).astimezone(dt.UTC)
 
 
 def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
@@ -44,11 +45,11 @@ def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
 async def course_autocomplete(
     interaction: discord.Interaction,
     current: str,
-) -> list[app_commands.Choice[str]]:
+) -> list[Choice[str | int | float]]:
     repository = interaction.client.repository
     courses = repository.list_courses(interaction.user.id)
     return [
-        app_commands.Choice(name=course, value=course)
+        Choice(name=course, value=course)
         for course in courses
         if current.lower() in course.lower()
     ][:25]
@@ -204,31 +205,43 @@ class PlanningCog(commands.Cog):
         period: str,
         reference: dt.datetime | None = None,
     ) -> None:
-        is_day = period in {"day", "tomorrow"}
-        start, end = period_bounds(
-            "day" if is_day else "week",
-            reference or dt.datetime.now(self.bot.settings.timezone),
-        )
-        events = self.bot.repository.list_between(
-            interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
-        )
         await interaction.response.send_message(
             "I sent your schedule by DM.", ephemeral=True
         )
         try:
-            image = await asyncio.to_thread(
-                render_schedule_image, "day" if is_day else "week",
-                start, end, events, self.bot.settings.timezone
-            )
-            filename = f"{period.replace(' ', '_')}_schedule.png"
-            await interaction.user.send(
-                file=discord.File(image, filename=filename),
+            await self.send_schedule_to_user(
+                interaction.user, period, reference=reference
             )
         except discord.HTTPException:
             await interaction.followup.send(
                 "I could not DM you. Please enable DMs from server members.",
                 ephemeral=True,
             )
+
+    async def send_schedule_to_user(
+        self,
+        user: discord.abc.User,
+        period: str = "day",
+        reference: dt.datetime | None = None,
+    ) -> None:
+        is_day = period in {"day", "tomorrow"}
+        start, end = period_bounds(
+            "day" if is_day else "week",
+            reference or dt.datetime.now(self.bot.settings.timezone),
+        )
+        events = self.bot.repository.list_between(
+            user.id, start.astimezone(dt.UTC), end.astimezone(dt.UTC)
+        )
+        image = await asyncio.to_thread(
+            render_schedule_image,
+            "day" if is_day else "week",
+            start,
+            end,
+            events,
+            self.bot.settings.timezone,
+        )
+        filename = f"{period.replace(' ', '_')}_schedule.png"
+        await user.send(file=discord.File(image, filename=filename))
 
     @app_commands.command(name="add", description="Add an event manually.")
     @app_commands.describe(

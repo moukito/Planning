@@ -21,4 +21,4 @@ class Event:
 
     @property
     def starts_in(self) -> dt.timedelta:
-        return self.start_at - dt.datetime.now(dt.timezone.utc)
+        return self.start_at - dt.datetime.now(dt.UTC)

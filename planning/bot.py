@@ -10,8 +10,8 @@ from .config import Settings
 from .formatting import event_text, local_time
 from .repository import EventRepository
 from .services import PlanningService
-from .synchronization import CalendarSynchronizer, SyncChanges
 from .sync_views import NewCourseView
+from .synchronization import CalendarSynchronizer, SyncChanges
 
 
 class PlanningBot(commands.Bot):
@@ -59,7 +59,7 @@ class PlanningBot(commands.Bot):
                 user = self.get_user(event.owner_id) or await self.fetch_user(event.owner_id)
                 embed = discord.Embed(
                     title=f"Reminder: {event.course} - {event.subject}",
-                    description=f"Your event starts in {self.settings.reminder_minutes} minutes.",
+                    description=f"Your event starts {discord.utils.format_dt(event.start_at, 'R')}.",
                     color=discord.Color.orange(),
                 )
                 embed.add_field(name="Course", value=event.course, inline=True)
@@ -127,6 +127,21 @@ class PlanningBot(commands.Bot):
                         )
                 except Exception:
                     self.logger.exception("Automatic synchronization failed for %s", source_key)
+
+        planning_cog = self.get_cog("PlanningCog")
+        if planning_cog is None:
+            self.logger.error("Could not send daily planning: PlanningCog is not loaded")
+            return
+        for owner_id in self.repository.synchronization_owners():
+            try:
+                user = self.get_user(owner_id) or await self.fetch_user(owner_id)
+                await planning_cog.send_schedule_to_user(
+                    user,
+                    period="day",
+                    reference=dt.datetime.now(self.settings.timezone),
+                )
+            except discord.HTTPException:
+                self.logger.exception("Could not send daily planning to %s", owner_id)
 
     async def _send_sync_changes(self, user: discord.abc.User, changes) -> None:
         lines = [f"**Planning changes ({changes.source})**"]

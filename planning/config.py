@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import datetime as dt
+import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -15,9 +15,9 @@ class Settings:
     bot_token: str
     database_url: str
     ics_sources: dict[str, str]
+    timezone: ZoneInfo
     command_guild_id: int | None = None
     reminder_minutes: int = 30
-    timezone: ZoneInfo = ZoneInfo("Europe/Paris")
     sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
