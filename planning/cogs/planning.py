@@ -267,6 +267,12 @@ class PlanningCog(commands.Cog):
                 location,
                 description,
             )
+
+            await self.send_schedule_to_user(
+                interaction.user,
+                period="day",
+                reference=parse_user_datetime(start, self.bot.settings.timezone),
+            )
         except ValueError as error:
             await interaction.response.send_message(str(error), ephemeral=True)
             return
