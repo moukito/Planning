@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from .config import Settings
-from .formatting import event_text, local_time
+from .formatting import local_time, sync_changes_text
 from .repository import EventRepository
 from .services import PlanningService
 from .sync_views import NewCourseView
@@ -144,12 +144,7 @@ class PlanningBot(commands.Bot):
                 self.logger.exception("Could not send daily planning to %s", owner_id)
 
     async def _send_sync_changes(self, user: discord.abc.User, changes) -> None:
-        lines = [f"**Planning changes ({changes.source})**"]
-        timezone = self.settings.timezone
-        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
-        await user.send("\n\n".join(lines)[:2000])
+        await user.send(sync_changes_text(changes, self.settings.timezone))
 
     @synchronization_loop.before_loop
     async def before_synchronization_loop(self) -> None:

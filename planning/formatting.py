@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import discord
 
 from .models import Event
+from .synchronization import SyncChanges
 
 
 def local_time(value: dt.datetime, timezone: ZoneInfo) -> dt.datetime:
@@ -24,3 +25,11 @@ def event_text(event: Event, timezone: ZoneInfo) -> str:
 def schedule_text(period: str, events: list[Event], timezone: ZoneInfo) -> str:
     body = "\n\n".join(event_text(event, timezone) for event in events)
     return f"**Your {period}**\n\n{body or 'No events scheduled.'}"
+
+
+def sync_changes_text(changes: SyncChanges, timezone: ZoneInfo) -> str:
+    lines = [f"**Planning changes ({changes.source})**"]
+    lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
+    lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
+    lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
+    return "\n\n".join(lines)[:2000]

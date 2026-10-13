@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.app_commands import Choice
 from discord.ext import commands
 
-from ..formatting import event_text
+from ..formatting import sync_changes_text
 from ..ics_importer import parse_ics
 from ..image_renderer import render_schedule_image
 from ..sync_views import NewCourseView
@@ -181,12 +181,7 @@ class PlanningCog(commands.Cog):
     async def _notify_changes(self, user: discord.abc.User, changes) -> None:
         if not changes.added and not changes.changed and not changes.removed:
             return
-        lines = [f"**Planning changes ({changes.source})**"]
-        timezone = self.bot.settings.timezone
-        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
-        await user.send("\n\n".join(lines)[:2000])
+        await user.send(sync_changes_text(changes, self.bot.settings.timezone))
 
     @app_commands.command(
         name="next_week",
