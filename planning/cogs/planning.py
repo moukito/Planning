@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.app_commands import Choice
 from discord.ext import commands
 
-from ..formatting import sync_changes_text
+from ..formatting import event_embed, sync_changes_text
 from ..ics_importer import parse_ics
 from ..image_renderer import render_schedule_image
 from ..sync_views import NewCourseView
@@ -374,6 +374,39 @@ class PlanningCog(commands.Cog):
             ),
             ephemeral=True,
         )
+
+    @app_commands.command(name="get_embed", description="Get an embed for an event.")
+    async def get_embded(self, interaction: discord.Interaction, event_id: int) -> None:
+        event = self.bot.repository.get(interaction.user.id, event_id)
+        if not event:
+            await interaction.response.send_message(
+                "That event does not exist.", ephemeral=True
+            )
+            return
+        embed = event_embed(
+            event,
+            self.bot.settings.timezone,
+            title=f"Reminder: {event.course} - {event.subject}",
+            description=(
+                        f"Your event starts "
+                        f"{discord.utils.format_dt(event.start_at, 'R')}."
+            ),
+            color=discord.Color.orange(),
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+    @app_commands.command(name="get_id", description="Get the ID of an event by date/hour.")
+    async def get_id(self, interaction: discord.Interaction, date: str) -> None:
+        date = parse_user_datetime(date, self.bot.settings.timezone)
+        events = self.bot.repository.get_list_events_from_date(interaction.user.id, date.astimezone(dt.UTC))
+        if not events:
+            await interaction.response.send_message(
+                "No events found with that date.", ephemeral=True
+            )
+            return
+        message = "\n".join(f"ID: {event.id}, Title: {event.title}" for event in events)
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

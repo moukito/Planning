@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from .config import Settings
-from .formatting import local_time, sync_changes_text
+from .formatting import event_embed, sync_changes_text
 from .repository import EventRepository
 from .services import PlanningService
 from .sync_views import NewCourseView
@@ -63,22 +63,16 @@ class PlanningBot(commands.Bot):
         ):
             try:
                 user = self.get_user(event.owner_id) or await self.fetch_user(event.owner_id)
-                embed = discord.Embed(
+                embed = event_embed(
+                    event,
+                    self.settings.timezone,
                     title=f"Reminder: {event.course} - {event.subject}",
-                    description=f"Your event starts {discord.utils.format_dt(event.start_at, 'R')}.",
+                    description=(
+                        f"Your event starts "
+                        f"{discord.utils.format_dt(event.start_at, 'R')}."
+                    ),
                     color=discord.Color.orange(),
                 )
-                embed.add_field(name="Course", value=event.course, inline=True)
-                embed.add_field(
-                    name="Starts",
-                    value=discord.utils.format_dt(
-                        local_time(event.start_at, self.settings.timezone), "F"
-                    ),
-                )
-                if event.location:
-                    embed.add_field(name="Location", value=event.location, inline=False)
-                if event.description:
-                    embed.add_field(name="Details", value=event.description[:1024], inline=False)
                 await user.send(embed=embed)
             except discord.HTTPException:
                 self.logger.exception("Could not send reminder for event %s", event.id)

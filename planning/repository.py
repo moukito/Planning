@@ -197,6 +197,18 @@ class EventRepository:
             )
             return [self._to_event(row) for row in rows]
 
+    def get_list_events_from_date(self, owner_id: int, date: dt.date) -> list[Event]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM public.events
+                WHERE owner_id = %s AND start_at <= %s AND end_at >= %s
+                ORDER BY start_at
+                """,
+                (owner_id, date.isoformat(), date.isoformat()),
+            )
+            return [self._to_event(row) for row in rows]
+
     def get(self, owner_id: int, event_id: int) -> Event | None:
         with closing(self._connect()) as connection:
             row = connection.execute(
