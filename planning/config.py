@@ -16,9 +16,10 @@ class Settings:
     database_url: str
     ics_sources: dict[str, str]
     timezone: ZoneInfo
+    reminder_minutes: int
+    sync_time: dt.time
+    weekly_schedule_time: dt.time
     command_guild_id: int | None = None
-    reminder_minutes: int = 30
-    sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -36,6 +37,9 @@ class Settings:
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
             timezone=timezone,
             sync_time=_parse_sync_time(os.getenv("SYNC_TIME", "07:00"), timezone),
+            weekly_schedule_time=_parse_sync_time(
+                os.getenv("WEEKLY_SCHEDULE_TIME", "12:00"), timezone
+            ),
         )
 
 

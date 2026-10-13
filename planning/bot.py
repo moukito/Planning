@@ -45,6 +45,12 @@ class PlanningBot(commands.Bot):
         self.reminder_loop.start()
         self.synchronization_loop.change_interval(time=self.settings.sync_time)
         self.synchronization_loop.start()
+        self.weekly_schedule_loop.change_interval(
+            time=self.settings.weekly_schedule_time.replace(
+                tzinfo=self.settings.timezone
+            )
+        )
+        self.weekly_schedule_loop.start()
 
     async def on_ready(self) -> None:
         self.logger.info("Logged in as %s", self.user)
@@ -148,4 +154,30 @@ class PlanningBot(commands.Bot):
 
     @synchronization_loop.before_loop
     async def before_synchronization_loop(self) -> None:
+        await self.wait_until_ready()
+
+    @tasks.loop(time=dt.time(hour=12, minute=0, tzinfo=dt.UTC))
+    async def weekly_schedule_loop(self) -> None:
+        if dt.datetime.now(self.settings.timezone).weekday() != 5:
+            return
+
+        planning_cog = self.get_cog("PlanningCog")
+        if planning_cog is None:
+            self.logger.error("Could not send weekly planning: PlanningCog is not loaded")
+            return
+
+        reference = dt.datetime.now(self.settings.timezone) + dt.timedelta(days=7)
+        for owner_id in self.repository.synchronization_owners():
+            try:
+                user = self.get_user(owner_id) or await self.fetch_user(owner_id)
+                await planning_cog.send_schedule_to_user(
+                    user,
+                    period="week",
+                    reference=reference,
+                )
+            except discord.HTTPException:
+                self.logger.exception("Could not send weekly planning to %s", owner_id)
+
+    @weekly_schedule_loop.before_loop
+    async def before_weekly_schedule_loop(self) -> None:
         await self.wait_until_ready()
