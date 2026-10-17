@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import unittest
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 
@@ -47,7 +48,7 @@ class ScheduleImageTest(unittest.TestCase):
         )
         for period, start, end in cases:
             with self.subTest(period=period):
-                image_data = render_schedule_image(period, start, end, events)
+                image_data = render_schedule_image(period, start, end, events, ZoneInfo("Europe/Paris"))
                 image_path = output_dir / f"{period}_schedule_preview.png"
                 image_path.write_bytes(image_data.getvalue())
 
