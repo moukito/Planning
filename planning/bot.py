@@ -12,6 +12,8 @@ from .repository import EventRepository
 from .services import PlanningService
 from .sync_views import NewCourseView
 from .synchronization import CalendarSynchronizer, SyncChanges
+from .weather_client import WeatherClient
+from .weather_repository import WeatherRepository
 
 
 class PlanningBot(commands.Bot):
@@ -22,6 +24,8 @@ class PlanningBot(commands.Bot):
         service: PlanningService,
         logger: logging.Logger,
         synchronizer: CalendarSynchronizer,
+        weather_repository: WeatherRepository | None = None,
+        weather_client: WeatherClient | None = None,
     ) -> None:
         super().__init__(command_prefix="!", intents=discord.Intents.default())
         self.settings = settings
@@ -29,9 +33,14 @@ class PlanningBot(commands.Bot):
         self.service = service
         self.logger = logger
         self.synchronizer = synchronizer
+        self.weather_repository = weather_repository or (
+            WeatherRepository(settings.database_url) if settings.database_url else None
+        )
+        self.weather_client = weather_client or WeatherClient()
 
     async def setup_hook(self) -> None:
         await self.load_extension("planning.cogs.planning")
+        await self.load_extension("planning.cogs.meteo")
         if self.settings.command_guild_id is not None:
             guild = discord.Object(id=self.settings.command_guild_id)
             self.tree.copy_global_to(guild=guild)
