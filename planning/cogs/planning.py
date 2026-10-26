@@ -6,13 +6,14 @@ import logging
 
 import discord
 from discord import app_commands
+from discord.app_commands import Choice
 from discord.ext import commands
 
-from ..image_renderer import render_schedule_image
+from ..formatting import event_embed, sync_changes_text
 from ..ics_importer import parse_ics
-from ..views import CourseSelectionView
+from ..image_renderer import render_schedule_image
 from ..sync_views import NewCourseView
-from ..formatting import event_text
+from ..views import CourseSelectionView
 
 
 def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -30,7 +31,7 @@ def parse_user_datetime(value: str, timezone: dt.tzinfo) -> dt.datetime:
         raise ValueError(
             "Date and time must use the HH:MM DD-MM-YYYY format."
         ) from error
-    return parsed.replace(tzinfo=timezone).astimezone(dt.timezone.utc)
+    return parsed.replace(tzinfo=timezone).astimezone(dt.UTC)
 
 
 def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
@@ -44,11 +45,11 @@ def parse_schedule_date(value: str, timezone: dt.tzinfo) -> dt.datetime:
 async def course_autocomplete(
     interaction: discord.Interaction,
     current: str,
-) -> list[app_commands.Choice[str]]:
+) -> list[Choice[str | int | float]]:
     repository = interaction.client.repository
     courses = repository.list_courses(interaction.user.id)
     return [
-        app_commands.Choice(name=course, value=course)
+        Choice(name=course, value=course)
         for course in courses
         if current.lower() in course.lower()
     ][:25]
@@ -180,12 +181,7 @@ class PlanningCog(commands.Cog):
     async def _notify_changes(self, user: discord.abc.User, changes) -> None:
         if not changes.added and not changes.changed and not changes.removed:
             return
-        lines = [f"**Planning changes ({changes.source})**"]
-        timezone = self.bot.settings.timezone
-        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
-        await user.send("\n\n".join(lines)[:2000])
+        await user.send(sync_changes_text(changes, self.bot.settings.timezone))
 
     @app_commands.command(
         name="next_week",
@@ -204,31 +200,43 @@ class PlanningCog(commands.Cog):
         period: str,
         reference: dt.datetime | None = None,
     ) -> None:
-        is_day = period in {"day", "tomorrow"}
-        start, end = period_bounds(
-            "day" if is_day else "week",
-            reference or dt.datetime.now(self.bot.settings.timezone),
-        )
-        events = self.bot.repository.list_between(
-            interaction.user.id, start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc)
-        )
         await interaction.response.send_message(
             "I sent your schedule by DM.", ephemeral=True
         )
         try:
-            image = await asyncio.to_thread(
-                render_schedule_image, "day" if is_day else "week",
-                start, end, events, self.bot.settings.timezone
-            )
-            filename = f"{period.replace(' ', '_')}_schedule.png"
-            await interaction.user.send(
-                file=discord.File(image, filename=filename),
+            await self.send_schedule_to_user(
+                interaction.user, period, reference=reference
             )
         except discord.HTTPException:
             await interaction.followup.send(
                 "I could not DM you. Please enable DMs from server members.",
                 ephemeral=True,
             )
+
+    async def send_schedule_to_user(
+        self,
+        user: discord.abc.User,
+        period: str = "day",
+        reference: dt.datetime | None = None,
+    ) -> None:
+        is_day = period in {"day", "tomorrow"}
+        start, end = period_bounds(
+            "day" if is_day else "week",
+            reference or dt.datetime.now(self.bot.settings.timezone),
+        )
+        events = self.bot.repository.list_between(
+            user.id, start.astimezone(dt.UTC), end.astimezone(dt.UTC)
+        )
+        image = await asyncio.to_thread(
+            render_schedule_image,
+            "day" if is_day else "week",
+            start,
+            end,
+            events,
+            self.bot.settings.timezone,
+        )
+        filename = f"{period.replace(' ', '_')}_schedule.png"
+        await user.send(file=discord.File(image, filename=filename))
 
     @app_commands.command(name="add", description="Add an event manually.")
     @app_commands.describe(
@@ -258,6 +266,12 @@ class PlanningCog(commands.Cog):
                 course,
                 location,
                 description,
+            )
+
+            await self.send_schedule_to_user(
+                interaction.user,
+                period="day",
+                reference=parse_user_datetime(start, self.bot.settings.timezone),
             )
         except ValueError as error:
             await interaction.response.send_message(str(error), ephemeral=True)
@@ -360,6 +374,39 @@ class PlanningCog(commands.Cog):
             ),
             ephemeral=True,
         )
+
+    @app_commands.command(name="get_embed", description="Get an embed for an event.")
+    async def get_embded(self, interaction: discord.Interaction, event_id: int) -> None:
+        event = self.bot.repository.get(interaction.user.id, event_id)
+        if not event:
+            await interaction.response.send_message(
+                "That event does not exist.", ephemeral=True
+            )
+            return
+        embed = event_embed(
+            event,
+            self.bot.settings.timezone,
+            title=f"Reminder: {event.course} - {event.subject}",
+            description=(
+                        f"Your event starts "
+                        f"{discord.utils.format_dt(event.start_at, 'R')}."
+            ),
+            color=discord.Color.orange(),
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+    @app_commands.command(name="get_id", description="Get the ID of an event by date/hour.")
+    async def get_id(self, interaction: discord.Interaction, date: str) -> None:
+        date = parse_user_datetime(date, self.bot.settings.timezone)
+        events = self.bot.repository.get_list_events_from_date(interaction.user.id, date.astimezone(dt.UTC))
+        if not events:
+            await interaction.response.send_message(
+                "No events found with that date.", ephemeral=True
+            )
+            return
+        message = "\n".join(f"ID: {event.id}, Title: {event.title}" for event in events)
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

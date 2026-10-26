@@ -20,6 +20,7 @@ class ScheduleImageTest(unittest.TestCase):
                 id=1,
                 owner_id=123,
                 uid="preview-1",
+                source_key="manual",
                 course="Math",
                 subject="Algebra",
                 title="Cours de mathématiques",
@@ -31,6 +32,7 @@ class ScheduleImageTest(unittest.TestCase):
                 id=2,
                 owner_id=123,
                 uid="preview-2",
+                source_key="manual",
                 course="Physics",
                 subject="Lab",
                 title="Travaux pratiques",
@@ -48,7 +50,9 @@ class ScheduleImageTest(unittest.TestCase):
         )
         for period, start, end in cases:
             with self.subTest(period=period):
-                image_data = render_schedule_image(period, start, end, events, ZoneInfo("Europe/Paris"))
+                image_data = render_schedule_image(
+                    period, start, end, events, ZoneInfo("Europe/Paris")
+                )
                 image_path = output_dir / f"{period}_schedule_preview.png"
                 image_path.write_bytes(image_data.getvalue())
 

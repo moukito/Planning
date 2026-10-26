@@ -7,11 +7,13 @@ import discord
 from discord.ext import commands, tasks
 
 from .config import Settings
-from .formatting import event_text, local_time
+from .formatting import event_embed, sync_changes_text
 from .repository import EventRepository
 from .services import PlanningService
-from .synchronization import CalendarSynchronizer, SyncChanges
 from .sync_views import NewCourseView
+from .synchronization import CalendarSynchronizer, SyncChanges
+from .weather_client import WeatherClient
+from .weather_repository import WeatherRepository
 
 
 class PlanningBot(commands.Bot):
@@ -22,6 +24,8 @@ class PlanningBot(commands.Bot):
         service: PlanningService,
         logger: logging.Logger,
         synchronizer: CalendarSynchronizer,
+        weather_repository: WeatherRepository | None = None,
+        weather_client: WeatherClient | None = None,
     ) -> None:
         super().__init__(command_prefix="!", intents=discord.Intents.default())
         self.settings = settings
@@ -29,9 +33,14 @@ class PlanningBot(commands.Bot):
         self.service = service
         self.logger = logger
         self.synchronizer = synchronizer
+        self.weather_repository = weather_repository or (
+            WeatherRepository(settings.database_url) if settings.database_url else None
+        )
+        self.weather_client = weather_client or WeatherClient()
 
     async def setup_hook(self) -> None:
         await self.load_extension("planning.cogs.planning")
+        await self.load_extension("planning.cogs.meteo")
         if self.settings.command_guild_id is not None:
             guild = discord.Object(id=self.settings.command_guild_id)
             self.tree.copy_global_to(guild=guild)
@@ -45,6 +54,12 @@ class PlanningBot(commands.Bot):
         self.reminder_loop.start()
         self.synchronization_loop.change_interval(time=self.settings.sync_time)
         self.synchronization_loop.start()
+        self.weekly_schedule_loop.change_interval(
+            time=self.settings.weekly_schedule_time.replace(
+                tzinfo=self.settings.timezone
+            )
+        )
+        self.weekly_schedule_loop.start()
 
     async def on_ready(self) -> None:
         self.logger.info("Logged in as %s", self.user)
@@ -57,22 +72,16 @@ class PlanningBot(commands.Bot):
         ):
             try:
                 user = self.get_user(event.owner_id) or await self.fetch_user(event.owner_id)
-                embed = discord.Embed(
+                embed = event_embed(
+                    event,
+                    self.settings.timezone,
                     title=f"Reminder: {event.course} - {event.subject}",
-                    description=f"Your event starts in {self.settings.reminder_minutes} minutes.",
+                    description=(
+                        f"Your event starts "
+                        f"{discord.utils.format_dt(event.start_at, 'R')}."
+                    ),
                     color=discord.Color.orange(),
                 )
-                embed.add_field(name="Course", value=event.course, inline=True)
-                embed.add_field(
-                    name="Starts",
-                    value=discord.utils.format_dt(
-                        local_time(event.start_at, self.settings.timezone), "F"
-                    ),
-                )
-                if event.location:
-                    embed.add_field(name="Location", value=event.location, inline=False)
-                if event.description:
-                    embed.add_field(name="Details", value=event.description[:1024], inline=False)
                 await user.send(embed=embed)
             except discord.HTTPException:
                 self.logger.exception("Could not send reminder for event %s", event.id)
@@ -128,14 +137,50 @@ class PlanningBot(commands.Bot):
                 except Exception:
                     self.logger.exception("Automatic synchronization failed for %s", source_key)
 
+        planning_cog = self.get_cog("PlanningCog")
+        if planning_cog is None:
+            self.logger.error("Could not send daily planning: PlanningCog is not loaded")
+            return
+        for owner_id in self.repository.synchronization_owners():
+            try:
+                user = self.get_user(owner_id) or await self.fetch_user(owner_id)
+                await planning_cog.send_schedule_to_user(
+                    user,
+                    period="day",
+                    reference=dt.datetime.now(self.settings.timezone),
+                )
+            except discord.HTTPException:
+                self.logger.exception("Could not send daily planning to %s", owner_id)
+
     async def _send_sync_changes(self, user: discord.abc.User, changes) -> None:
-        lines = [f"**Planning changes ({changes.source})**"]
-        timezone = self.settings.timezone
-        lines += [f"Added: {event_text(event, timezone)}" for event in changes.added]
-        lines += [f"Updated: {event_text(event, timezone)}" for event in changes.changed]
-        lines += [f"Removed: {event_text(event, timezone)}" for event in changes.removed]
-        await user.send("\n\n".join(lines)[:2000])
+        await user.send(sync_changes_text(changes, self.settings.timezone))
 
     @synchronization_loop.before_loop
     async def before_synchronization_loop(self) -> None:
+        await self.wait_until_ready()
+
+    @tasks.loop(time=dt.time(hour=12, minute=0, tzinfo=dt.UTC))
+    async def weekly_schedule_loop(self) -> None:
+        if dt.datetime.now(self.settings.timezone).weekday() != 5:
+            return
+
+        planning_cog = self.get_cog("PlanningCog")
+        if planning_cog is None:
+            self.logger.error("Could not send weekly planning: PlanningCog is not loaded")
+            return
+
+        reference = dt.datetime.now(self.settings.timezone) + dt.timedelta(days=7)
+        for owner_id in self.repository.synchronization_owners():
+            try:
+                user = self.get_user(owner_id) or await self.fetch_user(owner_id)
+                await planning_cog.send_schedule_to_user(
+                    user,
+                    period="week",
+                    reference=reference,
+                )
+            except discord.HTTPException:
+                self.logger.exception("Could not send weekly planning to %s", owner_id)
+
+    @weekly_schedule_loop.before_loop
+    async def before_weekly_schedule_loop(self) -> None:
         await self.wait_until_ready()

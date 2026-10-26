@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import datetime as dt
+import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -15,10 +15,15 @@ class Settings:
     bot_token: str
     database_url: str
     ics_sources: dict[str, str]
+    timezone: ZoneInfo
+    reminder_minutes: int
+    sync_time: dt.time
+    weekly_schedule_time: dt.time
+    meteo_evening_time: dt.time
+    default_meteo_location: str
+    default_latitude: float
+    default_longitude: float
     command_guild_id: int | None = None
-    reminder_minutes: int = 30
-    timezone: ZoneInfo = ZoneInfo("Europe/Paris")
-    sync_time: dt.time = dt.time(hour=7, minute=0)
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -36,6 +41,17 @@ class Settings:
             reminder_minutes=int(os.getenv("REMINDER_MINUTES", "30")),
             timezone=timezone,
             sync_time=_parse_sync_time(os.getenv("SYNC_TIME", "07:00"), timezone),
+            weekly_schedule_time=_parse_sync_time(
+                os.getenv("WEEKLY_SCHEDULE_TIME", "12:00"), timezone
+            ),
+            meteo_evening_time=_parse_sync_time(
+                os.getenv("METEO_EVENING_TIME", "20:00"), timezone
+            ),
+            default_meteo_location=os.getenv(
+                "DEFAULT_METEO_LOCATION", "Villeurbanne, France"
+            ),
+            default_latitude=float(os.getenv("DEFAULT_METEO_LATITUDE", "45.7719")),
+            default_longitude=float(os.getenv("DEFAULT_METEO_LONGITUDE", "4.8902")),
         )
 
 
