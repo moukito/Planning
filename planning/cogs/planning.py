@@ -16,7 +16,9 @@ from ..sync_views import NewCourseView
 from ..views import CourseSelectionView
 
 
-def period_bounds(period: str, reference: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
+def period_bounds(
+    period: str, reference: dt.datetime
+) -> tuple[dt.datetime, dt.datetime]:
     start = reference.replace(hour=0, minute=0, second=0, microsecond=0)
     if period == "day":
         return start, start + dt.timedelta(days=1)
@@ -81,7 +83,8 @@ class PlanningCog(commands.Cog):
         await self._send_schedule(
             interaction,
             "tomorrow",
-            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=1),
+            reference=dt.datetime.now(self.bot.settings.timezone)
+            + dt.timedelta(days=1),
         )
 
     @app_commands.command(name="week", description="DM your schedule for a week.")
@@ -100,7 +103,9 @@ class PlanningCog(commands.Cog):
             return
         await self._send_schedule(interaction, "week", reference=reference)
 
-    @app_commands.command(name="sync", description="Synchronize configured ICS calendars.")
+    @app_commands.command(
+        name="sync", description="Synchronize configured ICS calendars."
+    )
     async def sync(self, interaction: discord.Interaction) -> None:
         if not self.bot.settings.ics_sources:
             await interaction.response.send_message(
@@ -129,7 +134,9 @@ class PlanningCog(commands.Cog):
         if pending:
             await self._continue_pending_sync(interaction, interaction.user, pending)
         else:
-            await interaction.followup.send("ICS synchronization complete.", ephemeral=True)
+            await interaction.followup.send(
+                "ICS synchronization complete.", ephemeral=True
+            )
 
     async def _continue_pending_sync(
         self,
@@ -171,9 +178,7 @@ class PlanningCog(commands.Cog):
                 source_key,
                 grouped,
                 self.bot.synchronizer,
-                lambda item: self._continue_pending_sync(
-                    item, user, pending, index
-                ),
+                lambda item: self._continue_pending_sync(item, user, pending, index),
             ),
             ephemeral=True,
         )
@@ -191,7 +196,8 @@ class PlanningCog(commands.Cog):
         await self._send_schedule(
             interaction,
             "next week",
-            reference=dt.datetime.now(self.bot.settings.timezone) + dt.timedelta(days=7),
+            reference=dt.datetime.now(self.bot.settings.timezone)
+            + dt.timedelta(days=7),
         )
 
     async def _send_schedule(
@@ -283,7 +289,9 @@ class PlanningCog(commands.Cog):
     @app_commands.command(name="delete", description="Delete one of your events.")
     async def delete(self, interaction: discord.Interaction, event_id: int) -> None:
         deleted = self.bot.repository.delete(interaction.user.id, event_id)
-        message = f"Deleted event `#{event_id}`." if deleted else "That event does not exist."
+        message = (
+            f"Deleted event `#{event_id}`." if deleted else "That event does not exist."
+        )
         await interaction.response.send_message(message, ephemeral=True)
 
     @app_commands.command(
@@ -295,9 +303,7 @@ class PlanningCog(commands.Cog):
     async def remove_course(
         self, interaction: discord.Interaction, course: str
     ) -> None:
-        removed = self.bot.repository.delete_course(
-            interaction.user.id, course.strip()
-        )
+        removed = self.bot.repository.delete_course(interaction.user.id, course.strip())
         if removed:
             message = f"Removed **{removed}** event(s) from course **{course}**."
         else:
@@ -337,14 +343,20 @@ class PlanningCog(commands.Cog):
                 ).isoformat()
             if not values:
                 raise ValueError("Provide at least one field to modify.")
-            updated = self.bot.service.update_event(interaction.user.id, event_id, values)
+            updated = self.bot.service.update_event(
+                interaction.user.id, event_id, values
+            )
         except ValueError as error:
             await interaction.response.send_message(str(error), ephemeral=True)
             return
-        message = f"Updated event `#{event_id}`." if updated else "That event does not exist."
+        message = (
+            f"Updated event `#{event_id}`." if updated else "That event does not exist."
+        )
         await interaction.response.send_message(message, ephemeral=True)
 
-    @app_commands.command(name="import_ics", description="Import a course from an ICS file.")
+    @app_commands.command(
+        name="import_ics", description="Import a course from an ICS file."
+    )
     async def import_ics(
         self, interaction: discord.Interaction, calendar_file: discord.Attachment
     ) -> None:
@@ -369,9 +381,7 @@ class PlanningCog(commands.Cog):
             return
         await interaction.followup.send(
             "Choose the course to import.",
-            view=CourseSelectionView(
-                interaction.user.id, self.bot.repository, events
-            ),
+            view=CourseSelectionView(interaction.user.id, self.bot.repository, events),
             ephemeral=True,
         )
 
@@ -388,18 +398,20 @@ class PlanningCog(commands.Cog):
             self.bot.settings.timezone,
             title=f"Reminder: {event.course} - {event.subject}",
             description=(
-                        f"Your event starts "
-                        f"{discord.utils.format_dt(event.start_at, 'R')}."
+                f"Your event starts {discord.utils.format_dt(event.start_at, 'R')}."
             ),
             color=discord.Color.orange(),
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-
-    @app_commands.command(name="get_id", description="Get the ID of an event by date/hour.")
+    @app_commands.command(
+        name="get_id", description="Get the ID of an event by date/hour."
+    )
     async def get_id(self, interaction: discord.Interaction, date: str) -> None:
         date = parse_user_datetime(date, self.bot.settings.timezone)
-        events = self.bot.repository.get_list_events_from_date(interaction.user.id, date.astimezone(dt.UTC))
+        events = self.bot.repository.get_list_events_from_date(
+            interaction.user.id, date.astimezone(dt.UTC)
+        )
         if not events:
             await interaction.response.send_message(
                 "No events found with that date.", ephemeral=True
@@ -407,6 +419,30 @@ class PlanningCog(commands.Cog):
             return
         message = "\n".join(f"ID: {event.id}, Title: {event.title}" for event in events)
         await interaction.response.send_message(message, ephemeral=True)
+
+    @app_commands.command(
+        name="get_log",
+        description="Get the log from the server (only work with specific discord ID).",
+    )
+    async def get_log(self, interaction: discord.Interaction) -> None:
+        admins = [373570810754891777]
+        if interaction.user.id not in admins:
+            await interaction.response.send_message(
+                "You are not authorized to use this command.", ephemeral=True
+            )
+            return
+        try:
+            await interaction.response.send_message(
+                file=discord.File("discord.log"), ephemeral=True
+            )
+        except FileNotFoundError:
+            await interaction.response.send_message(
+                "Log file not found.", ephemeral=True
+            )
+        except Exception as e:
+            await interaction.response.send_message(
+                f"An error occurred: {e}", ephemeral=True
+            )
 
 
 async def setup(bot: commands.Bot) -> None:
