@@ -13,6 +13,7 @@ class Settings:
     """Application settings loaded from environment variables."""
 
     bot_token: str
+    admins_ids: list[int]
     database_url: str
     ics_sources: dict[str, str]
     timezone: ZoneInfo
@@ -35,6 +36,7 @@ class Settings:
         timezone = _parse_timezone(os.getenv("SYNC_TIMEZONE", "Europe/Paris"))
         return cls(
             bot_token=token,
+            admins_ids=[373570810754891777],
             database_url=os.getenv("DATABASE_URL", ""),
             ics_sources=_parse_sources(os.getenv("ICS_SOURCES", "")),
             command_guild_id=_parse_optional_int(os.getenv("COMMAND_GUILD_ID")),
@@ -63,7 +65,9 @@ def _parse_sources(value: str) -> dict[str, str]:
         try:
             name, url = item.split("=", 1)
         except ValueError as error:
-            raise ValueError("ICS_SOURCES must use name=url pairs separated by commas") from error
+            raise ValueError(
+                "ICS_SOURCES must use name=url pairs separated by commas"
+            ) from error
         sources[name.strip()] = url.strip()
     return sources
 
@@ -81,9 +85,7 @@ def _parse_timezone(value: str) -> ZoneInfo:
     try:
         return ZoneInfo(value)
     except (ValueError, TypeError, KeyError) as error:
-        raise ValueError(
-            "SYNC_TIMEZONE must be a valid IANA timezone"
-        ) from error
+        raise ValueError("SYNC_TIMEZONE must be a valid IANA timezone") from error
 
 
 def _parse_sync_time(value: str, timezone: ZoneInfo) -> dt.time:

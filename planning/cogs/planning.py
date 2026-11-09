@@ -425,8 +425,7 @@ class PlanningCog(commands.Cog):
         description="Get the log from the server (only work with specific discord ID).",
     )
     async def get_log(self, interaction: discord.Interaction) -> None:
-        admins = [373570810754891777]
-        if interaction.user.id not in admins:
+        if interaction.user.id not in self.bot.settings.admin_ids:
             await interaction.response.send_message(
                 "You are not authorized to use this command.", ephemeral=True
             )
