@@ -71,7 +71,9 @@ class PlanningBot(commands.Bot):
             now, self.settings.reminder_minutes
         ):
             try:
-                user = self.get_user(event.owner_id) or await self.fetch_user(event.owner_id)
+                user = self.get_user(event.owner_id) or await self.fetch_user(
+                    event.owner_id
+                )
                 embed = event_embed(
                     event,
                     self.settings.timezone,
@@ -94,6 +96,11 @@ class PlanningBot(commands.Bot):
 
     @tasks.loop(time=dt.time(hour=7, minute=0, tzinfo=dt.UTC))
     async def synchronization_loop(self) -> None:
+        planning_cog = self.get_cog("PlanningCog")
+        if planning_cog is None:
+            self.logger.error(
+                "Could not send daily planning: PlanningCog is not loaded"
+            )
         for owner_id in self.repository.synchronization_owners():
             user = self.get_user(owner_id) or await self.fetch_user(owner_id)
             for source_key, url in self.settings.ics_sources.items():
@@ -104,6 +111,7 @@ class PlanningBot(commands.Bot):
                     if changes.added or changes.changed or changes.removed:
                         await self._send_sync_changes(user, changes)
                     elif grouped:
+
                         async def complete(
                             _interaction: discord.Interaction,
                             owner_id: int = owner_id,
@@ -116,8 +124,10 @@ class PlanningBot(commands.Bot):
                                 for course_events in grouped.values()
                                 for event in course_events
                             ]
-                            added, changed, removed = self.repository.synchronize_source(
-                                owner_id, source_key, events
+                            added, changed, removed = (
+                                self.repository.synchronize_source(
+                                    owner_id, source_key, events
+                                )
                             )
                             await self._send_sync_changes(
                                 user, SyncChanges(source_key, added, changed, removed)
@@ -135,15 +145,11 @@ class PlanningBot(commands.Bot):
                             ),
                         )
                 except Exception:
-                    self.logger.exception("Automatic synchronization failed for %s", source_key)
+                    self.logger.exception(
+                        "Automatic synchronization failed for %s", source_key
+                    )
 
-        planning_cog = self.get_cog("PlanningCog")
-        if planning_cog is None:
-            self.logger.error("Could not send daily planning: PlanningCog is not loaded")
-            return
-        for owner_id in self.repository.synchronization_owners():
             try:
-                user = self.get_user(owner_id) or await self.fetch_user(owner_id)
                 await planning_cog.send_schedule_to_user(
                     user,
                     period="day",
@@ -166,7 +172,9 @@ class PlanningBot(commands.Bot):
 
         planning_cog = self.get_cog("PlanningCog")
         if planning_cog is None:
-            self.logger.error("Could not send weekly planning: PlanningCog is not loaded")
+            self.logger.error(
+                "Could not send weekly planning: PlanningCog is not loaded"
+            )
             return
 
         reference = dt.datetime.now(self.settings.timezone) + dt.timedelta(days=7)
